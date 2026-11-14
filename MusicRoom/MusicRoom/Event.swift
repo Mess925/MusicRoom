@@ -67,8 +67,6 @@ struct MusicEvent: Identifiable {
     var isPublic: Bool = true
     var memberCount: Int = 0
     var nowPlaying: String? = nil
-    /// Genre of the track playing right now, from the track's metadata. It changes
-    /// with every song, since the crowd can vote anything in.
     var nowPlayingGenre: Genre? = nil
     var imageData: Data? = nil
     var voteRule: VoteRule = .everyone
