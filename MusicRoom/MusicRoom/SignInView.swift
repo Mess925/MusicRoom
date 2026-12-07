@@ -13,6 +13,10 @@ struct SignInView: View {
     @Binding var appState: AppState
     @State private var email = ""
     @State private var password = ""
+    @Environment(Session.self) private var session
+
+    private var trimmedEmail: String { email.trimmingCharacters(in: .whitespaces) }
+    private var canSubmit: Bool { !trimmedEmail.isEmpty && !password.isEmpty }
 
     var body: some View {
         ZStack {
@@ -73,8 +77,9 @@ struct SignInView: View {
                         }
                         
                         Button {
-                            // Stub — swap for a real Supabase auth call, then
-                            // only transition to .home once it succeeds.
+                            // Stub — later: POST /auth/signin, and only move on
+                            // to .home once the server accepts the password.
+                            session.email = trimmedEmail
                             // Deferred to the next run loop tick — setting appState
                             // directly here tears down WelcomeView's NavigationStack
                             // (which this view is currently pushed onto) mid-tap,
@@ -87,10 +92,11 @@ struct SignInView: View {
                                 .fontWeight(.medium)
                                 .frame(maxWidth: .infinity)
                                 .padding()
-                                .background(CustomColors.accentPrimary)
+                                .background(CustomColors.accentPrimary.opacity(canSubmit ? 1 : 0.4))
                                 .foregroundStyle(.white)
                                 .clipShape(RoundedRectangle(cornerRadius: 12))
                         }
+                        .disabled(!canSubmit)
                         
                         HStack(spacing: 4) {
                             Text("Don't have an account?")
@@ -114,4 +120,5 @@ struct SignInView: View {
 
 #Preview {
     SignInView(appState: .constant(.welcome))
+        .environment(Session())
 }

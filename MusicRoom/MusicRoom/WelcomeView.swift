@@ -119,5 +119,6 @@ struct WelcomeView : View {
 
 #Preview {
     WelcomeView(appState: .constant(.welcome))
+        .environment(Session())
 }
 
