@@ -65,7 +65,9 @@ Only syncs `dev` into `main`. It deploys nothing.
 ```mermaid
 flowchart LR
     nightly-trigger["<b>00:00 UTC or by hand</b>"]
+    nightly-repair["<b>repair</b><br/>Bring commits that are only<br/>on main back into dev"]
     nightly-resolve["<b>resolve</b><br/>Pin the latest dev commit"]
+    nightly-skip["<b>Stop</b><br/>Nothing new"]
     nightly-backend["<b>backend</b><br/>Lint, unit, integration"]
     nightly-ios["<b>ios</b><br/>Build + unit tests<br/>on a simulator"]
     nightly-merge["<b>merge</b><br/>Fast-forward main<br/>to that commit"]
@@ -73,7 +75,10 @@ flowchart LR
     nightly-clear["<b>all-clear</b><br/>Close the failure issue"]
     nightly-main[("<b>main</b>")]
 
-    nightly-trigger --> nightly-resolve
+    nightly-trigger --> nightly-repair
+    nightly-repair --> nightly-resolve
+    nightly-repair -->|"conflict"| nightly-alert
+    nightly-resolve -->|"main = dev, nothing repaired"| nightly-skip
     nightly-resolve --> nightly-backend
     nightly-resolve --> nightly-ios
     nightly-backend -->|"pass"| nightly-merge
@@ -89,7 +94,7 @@ flowchart LR
     classDef store fill:#ffec99,stroke:#1e1e1e,color:#1e1e1e
 
     class nightly-trigger person
-    class nightly-resolve,nightly-backend,nightly-ios,nightly-merge,nightly-alert,nightly-clear job
+    class nightly-repair,nightly-skip,nightly-resolve,nightly-backend,nightly-ios,nightly-merge,nightly-alert,nightly-clear job
     class nightly-main store
 ```
 

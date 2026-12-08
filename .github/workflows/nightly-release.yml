@@ -1,6 +1,7 @@
 name: Nightly release
 
-# Every morning: build and test the latest dev (backend and iOS app). If everything
+# Every morning: bring any commits that are only on main back into dev, build and test the
+# latest dev (backend and iOS app). If everything
 # passes, fast-forward main to that exact commit. If anything fails, open (or update)
 # an issue that @mentions every contributor, so GitHub emails them.
 #
@@ -29,20 +30,51 @@ jobs:
   # release, so every other job is skipped (unless a manual run sets force).
   resolve:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
       sha: ${{ steps.dev.outputs.sha }}
       run: ${{ steps.dev.outputs.run }}
     steps:
+      # A push or pull request straight into main leaves it with commits that dev doesn't
+      # have. Bring them into dev first, so they are tested too and main can still be
+      # fast-forwarded. Same repair as `make sync-main`.
+      - id: repair
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          main="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          # How main compares with dev: identical, behind, ahead or diverged.
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/dev...$main" --jq .status)"
+          case "$status" in
+            ahead)
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/dev" \
+                -f sha="$main" -F force=false --silent
+              ;;
+            diverged)
+              gh api "repos/$GITHUB_REPOSITORY/merges" -f base=dev -f head="$main" \
+                -f commit_message="Merge main back into dev" --silent
+              ;;
+            *) exit 0 ;;
+          esac || {
+            echo "::error::Could not bring main's commits into dev. Run 'make sync-main'."
+            exit 1
+          }
+          echo "repaired=true" >> "$GITHUB_OUTPUT"
+          echo "main had commits that dev didn't ($status). They are now on dev." >> "$GITHUB_STEP_SUMMARY"
+
       - id: dev
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force || false }}
+          REPAIRED: ${{ steps.repair.outputs.repaired }}
         run: |
           set -euo pipefail
           sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/dev" --jq .sha)"
           main="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          if [ "$sha" = "$main" ] && [ "$FORCE" != "true" ]; then
+          if [ "$sha" = "$main" ] && [ "$FORCE" != "true" ] && [ "$REPAIRED" != "true" ]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "main is already at dev ($sha). Nothing new, so nothing to build." >> "$GITHUB_STEP_SUMMARY"
           else
@@ -121,15 +153,14 @@ jobs:
           fetch-depth: 0
 
       # Fast-forward only: main ends up exactly at the commit that was just tested.
-      # If main has commits that dev doesn't, this fails and the team is alerted;
-      # bring those commits into dev first.
+      # This only fails if main got new commits during this run. The next run repairs it.
       - name: Fast-forward main to the tested dev commit
         env:
           SHA: ${{ needs.resolve.outputs.sha }}
         run: |
           set -euo pipefail
           if ! git merge --ff-only "$SHA"; then
-            echo "::error::main has commits that are not on dev, so it cannot be fast-forwarded. Merge main into dev first."
+            echo "::error::main got new commits during this run, so it cannot be fast-forwarded. Run this again."
             exit 1
           fi
           git push origin HEAD:main
