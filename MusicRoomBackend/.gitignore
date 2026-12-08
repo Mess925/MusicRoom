@@ -16,3 +16,6 @@ venv/
 .vscode/
 .idea/
 .DS_Store
+
+# Tag of the last image built by `make image-build`
+.image-tag

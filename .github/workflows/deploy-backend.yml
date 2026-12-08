@@ -1,0 +1,151 @@
+name: Deploy backend
+
+# Tests main, builds the backend image, pushes it to Artifact Registry, migrates the
+# database and deploys to Cloud Run. It runs when a pull request into main is merged
+# that has a title starting "RELEASE:" and the label "ready for release".
+# `make prepare-release` opens that pull request.
+# "Run workflow" on main deploys it again, for example after a failure.
+#
+# The nightly release does not trigger this: GitHub starts no workflows for pushes made
+# with a workflow's own token.
+#
+# One-time GCP and GitHub setup is in MusicRoomBackend/README.md.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_ID: projects-42
+  REGION: asia-southeast1
+  SERVICE: musicroom-api
+  RUNTIME_SERVICE_ACCOUNT: musicroom-api@projects-42.iam.gserviceaccount.com
+
+jobs:
+  # Is this push a release?
+  plan:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      release: ${{ steps.pr.outputs.release }}
+    steps:
+      - id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
+            jq -r --arg sha "$GITHUB_SHA" '[.[] | select(
+              .base.ref == "main" and .merged_at != null and .merge_commit_sha == $sha
+              and (.title | startswith("RELEASE:"))
+              and any(.labels[]; .name == "ready for release"))][0].number // empty')"
+          if [ -n "$pr" ]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            echo "Releasing pull request #$pr" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "Not a release, so nothing to deploy." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  test:
+    needs: plan
+    if: ${{ needs.plan.outputs.release == 'true' }}
+    uses: ./.github/workflows/backend-tests.yml
+    with:
+      ref: ${{ github.sha }}
+
+  deploy:
+    needs: [plan, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # One deployment at a time, and never cancel one halfway through.
+    concurrency:
+      group: deploy-backend
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v3
+
+      - name: Build and push the image
+        working-directory: MusicRoomBackend
+        run: |
+          set -euo pipefail
+          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+          make image-build image-push
+          tag="$(cat .image-tag)"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "IMAGE=$REGION-docker.pkg.dev/$PROJECT_ID/musicroom/musicroom-api:$tag" >> "$GITHUB_ENV"
+
+      - name: Migrate the database
+        run: |
+          gcloud run jobs deploy musicroom-migrate \
+            --project "$PROJECT_ID" --region "$REGION" --quiet \
+            --image "$IMAGE" \
+            --service-account "$RUNTIME_SERVICE_ACCOUNT" \
+            --set-secrets DATABASE_URL=database-url:latest \
+            --command alembic --args upgrade,head \
+            --execute-now --wait
+
+      - name: Deploy to Cloud Run
+        run: |
+          set -euo pipefail
+          gcloud run deploy "$SERVICE" \
+            --project "$PROJECT_ID" --region "$REGION" --quiet \
+            --image "$IMAGE" \
+            --port 8000 \
+            --service-account "$RUNTIME_SERVICE_ACCOUNT" \
+            --set-secrets DATABASE_URL=database-url:latest,REDIS_URL=redis-url:latest \
+            --update-env-vars ENVIRONMENT=production \
+            --update-labels "commit-sha=$GITHUB_SHA"
+          # After a rollback, traffic stays pinned to the old revision until moved back.
+          gcloud run services update-traffic "$SERVICE" \
+            --project "$PROJECT_ID" --region "$REGION" --quiet --to-latest
+          echo "Deployed $IMAGE (commit $GITHUB_SHA)" >> "$GITHUB_STEP_SUMMARY"
+
+      # The next changelog starts from this tag.
+      - name: Tag the release
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/backend-$TAG" -f sha="$GITHUB_SHA" --silent
+
+  # Merging the release pull request gives main commits that dev doesn't have, which
+  # would stop the nightly fast-forward. Bring them into dev, even if the deploy fails.
+  sync-dev:
+    needs: plan
+    if: ${{ github.event_name == 'push' && needs.plan.outputs.release == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Fast-forward dev if it has not moved, otherwise merge main into it.
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/dev" \
+            -f sha="$GITHUB_SHA" -F force=false --silent ||
+            gh api "repos/$GITHUB_REPOSITORY/merges" \
+              -f base=dev -f head="$GITHUB_SHA" \
+              -f commit_message="Merge release back into dev" --silent

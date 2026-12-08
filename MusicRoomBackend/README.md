@@ -8,7 +8,7 @@ Docker Compose for the dev environment.
 > votes and real-time updates are not built yet. See
 > [What's included](#whats-included) for the inventory,
 > [Not built yet](#not-built-yet) for what's missing and
-> [Deploying](#deploying) for how the image is shipped.
+> [Deploying](#deploying) for how it is released.
 
 ---
 
@@ -18,7 +18,7 @@ Docker Compose for the dev environment.
 | -------------- | -------------------- | -------------------------------------------- |
 | Docker Engine  | 24+ with Compose v2  | Runs the dev stack and builds images          |
 | `uv`           | 0.9+                 | Migrations, changing deps, running on host    |
-| `gcloud`, `make` | any recent         | Only for [deploying](#deploying)              |
+| `gcloud`, `gh`, `make` | any recent   | Only for [deploying](#deploying)              |
 
 The API, Postgres and Redis all run in containers.
 
@@ -310,8 +310,8 @@ Python 3.13 on `python:3.13-slim`. Exact pins live in `uv.lock`.
 .
 ├── docker-compose.yaml     # api + postgres + redis, healthchecks, volumes
 ├── Dockerfile              # multi-stage: base → development / production
-├── Makefile                # image-build / image-push to Artifact Registry
-├── VERSION                 # tag of the last image built (YYYYMMDD-NN)
+├── Makefile                # prepare-release, image-build, image-push
+├── scripts/                # prepare_release.py: opens the release pull request
 ├── cleanup-policy.json     # Artifact Registry: keep the 5 newest images
 ├── alembic.ini             # migration config
 ├── alembic/versions/       # one file per migration
@@ -399,62 +399,122 @@ variable.
 
 ## Deploying
 
-The image is built on your machine, pushed to Google Artifact Registry (GAR) and
-run on Cloud Run. Everything is in the GCP project `projects-42`, region
-`asia-southeast1`. Run these commands from `MusicRoomBackend/`.
+The backend runs on Cloud Run, from images in Google Artifact Registry, in the
+GCP project `projects-42`, region `asia-southeast1`.
 
-### One-time setup
+### Releasing
+
+The nightly release only syncs `dev` into `main`; it does not deploy. You deploy
+by merging a **release pull request** into `main`.
 
 ```sh
-gcloud services enable artifactregistry.googleapis.com run.googleapis.com --project=projects-42
-gcloud artifacts repositories create musicroom --repository-format=docker \
-  --location=asia-southeast1 --project=projects-42   # skip if it already exists
-gcloud auth configure-docker asia-southeast1-docker.pkg.dev   # once per machine
-gcloud artifacts repositories set-cleanup-policies musicroom --project=projects-42 \
-  --location=asia-southeast1 --policy=cleanup-policy.json --no-dry-run
+make prepare-release TITLE="Add room search"
 ```
 
-### Build and push
+1. The command opens a pull request titled `RELEASE: Add room search`, holding one
+   empty commit. Its description is the changelog: everything on `main` since the
+   last release. Your branch and uncommitted files are not touched. Add
+   `DRY_RUN=1` to preview it without creating anything.
+2. Review the changelog, add the label `ready for release`, and merge **with a
+   merge commit**. The label must be on it before you merge.
+3. `.github/workflows/deploy-backend.yml` tests `main`, builds and pushes the
+   image, runs `alembic upgrade head` (Cloud Run job `musicroom-migrate`),
+   deploys `musicroom-api`, and tags the commit `backend-<image tag>`.
+4. It also brings `main` back into `dev`, so the nightly can keep fast-forwarding.
+
+If `main` has moved since the pull request was opened (for example after a
+nightly), run `make prepare-release` again to refresh the changelog before you
+merge. A merge deploys whatever is on `main` at that moment.
+
+A release ships what is on `main`. For changes still only on `dev`, wait for the
+nightly or run it first.
+
+If a deploy fails, fix the cause and re-run it, or go to Actions →
+**Deploy backend** → Run workflow on `main`. To roll back, send traffic to an
+earlier revision in the Cloud Run console. Migrations are not rolled back.
+
+### Images
 
 ```sh
-make image-build   # production target, linux/amd64; writes the new tag to VERSION
-make image-push    # pushes the tag in VERSION
+make image-build   # production target, linux/amd64
+make image-push    # push the image just built
 ```
 
 The image is
-`asia-southeast1-docker.pkg.dev/projects-42/musicroom/musicroom-api:<tag>`. The
-production target has no dev dependencies, no `--reload`, and runs as a non-root
-`app` user.
+`asia-southeast1-docker.pkg.dev/projects-42/musicroom/musicroom-api:<tag>`. Tags
+are `YYYYMMDD-NN`: one more than the highest already in the registry for that day
+(Singapore time). `cleanup-policy.json` keeps the 5 newest images; cleanup takes
+effect within about a day.
 
-Tags are `YYYYMMDD-NN` (for example `20261208-01`): `NN` goes up with each build
-on the same day and restarts at `01` the next day. A failed build leaves
-`VERSION` unchanged. Commit `VERSION` after pushing, so the next person does not
-reuse a tag.
+### One-time setup
 
-### Deploy to Cloud Run
+> These commands and the workflow have not been run end to end yet. You need a
+> hosted Postgres and Redis first. Cloud SQL or Memorystore also need extra
+> connection flags in the workflow.
 
-> This command has not been tried yet. The app needs a hosted Postgres and Redis.
+Run from `MusicRoomBackend/`:
 
 ```sh
-gcloud run deploy musicroom-api \
-  --image asia-southeast1-docker.pkg.dev/projects-42/musicroom/musicroom-api:$(cat VERSION) \
-  --region asia-southeast1 --project projects-42 --port 8000
+P=projects-42
+R=asia-southeast1
+API=musicroom-api@$P.iam.gserviceaccount.com
+DEPLOYER=github-deployer@$P.iam.gserviceaccount.com
+
+gcloud services enable artifactregistry.googleapis.com run.googleapis.com \
+  secretmanager.googleapis.com iamcredentials.googleapis.com sts.googleapis.com --project=$P
+
+# Image repository (skip "create" if it exists)
+gcloud artifacts repositories create musicroom --repository-format=docker --location=$R --project=$P
+gcloud artifacts repositories set-cleanup-policies musicroom --project=$P --location=$R \
+  --policy=cleanup-policy.json --no-dry-run
+gcloud auth configure-docker $R-docker.pkg.dev
+
+# Service accounts: one the app runs as, one GitHub deploys with
+gcloud iam service-accounts create musicroom-api --project=$P
+gcloud iam service-accounts create github-deployer --project=$P
+
+# Secrets (paste your real URLs; never commit them)
+read -rs DB_URL && printf '%s' "$DB_URL" | gcloud secrets create database-url --data-file=- --project=$P
+read -rs REDIS && printf '%s' "$REDIS" | gcloud secrets create redis-url --data-file=- --project=$P
+for s in database-url redis-url; do
+  gcloud secrets add-iam-policy-binding $s --project=$P \
+    --member=serviceAccount:$API --role=roles/secretmanager.secretAccessor
+done
+
+# What the deployer may do
+gcloud projects add-iam-policy-binding $P --condition=None \
+  --member=serviceAccount:$DEPLOYER --role=roles/run.developer
+gcloud artifacts repositories add-iam-policy-binding musicroom --location=$R --project=$P \
+  --member=serviceAccount:$DEPLOYER --role=roles/artifactregistry.writer
+gcloud iam service-accounts add-iam-policy-binding $API --project=$P \
+  --member=serviceAccount:$DEPLOYER --role=roles/iam.serviceAccountUser
+
+# Let GitHub sign in without a key file, only from this repository's main branch
+gcloud iam workload-identity-pools create github --location=global --project=$P
+gcloud iam workload-identity-pools providers create-oidc musicroom --project=$P \
+  --location=global --workload-identity-pool=github \
+  --issuer-uri=https://token.actions.githubusercontent.com \
+  --attribute-mapping=google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref \
+  --attribute-condition="assertion.repository=='Mess925/MusicRoom' && assertion.ref=='refs/heads/main'"
+NUMBER=$(gcloud projects describe $P --format='value(projectNumber)')
+gcloud iam service-accounts add-iam-policy-binding $DEPLOYER --project=$P \
+  --role=roles/iam.workloadIdentityUser \
+  --member="principalSet://iam.googleapis.com/projects/$NUMBER/locations/global/workloadIdentityPools/github/attribute.repository/Mess925/MusicRoom"
+
+# GitHub side
+gh variable set GCP_WORKLOAD_IDENTITY_PROVIDER \
+  --body "projects/$NUMBER/locations/global/workloadIdentityPools/github/providers/musicroom"
+gh variable set GCP_DEPLOY_SERVICE_ACCOUNT --body "$DEPLOYER"
+gh label create "ready for release" --description "Deploy when this RELEASE: pull request merges"
 ```
 
-- `--port 8000` is needed because the app listens on 8000, not Cloud Run's
-  default 8080.
-- Set `DATABASE_URL`, `REDIS_URL` and `ENVIRONMENT` on the service. Keep the two
-  URLs in Secret Manager, never in the repo.
-- Cloud Run services are private by default. `--allow-unauthenticated` lets the
-  iOS app reach it, but the API has no auth yet, so anyone could call it.
-- The production image has no `alembic/`, so apply migrations from your machine
-  with `DATABASE_URL` set to the hosted database: `uv run alembic upgrade head`.
+After the first release:
 
-### Old images
-
-`cleanup-policy.json` keeps the 5 newest images and deletes the rest. Cleanup
-runs in the background and takes effect within about a day. Only images that
-still exist can be redeployed.
+```sh
+# Only if the API should be public. It has no auth yet, so anyone could call it.
+gcloud run services add-iam-policy-binding musicroom-api --project=projects-42 \
+  --region=asia-southeast1 --member=allUsers --role=roles/run.invoker
+```
 
 ---
 
@@ -465,8 +525,8 @@ still exist can be redeployed.
 - **Most domain endpoints.** The services in `REQUIREMENT.md` (track vote,
   control delegation, playlist editor) do not exist.
 - **Real-time transport.** No WebSocket layer yet.
-- **Automated deployment.** CI runs lint and tests, but images are built, pushed
-  and deployed by hand.
+- **A live deployment.** The pipeline exists, but the one-time setup, database and
+  Redis are not in place.
 
 ## Troubleshooting
 

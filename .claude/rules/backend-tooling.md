@@ -24,5 +24,11 @@ paths:
 
 5. **Never skip hooks** (`--no-verify`). If a pre-commit or pre-push hook fails, fix the problem.
 
-6. **Build and push images with `make image-build` and `make image-push`,** from `MusicRoomBackend/`. Tags are `YYYYMMDD-NN` and come from `VERSION`; don't edit it or tag images by hand.
-   *Why:* every image gets a unique, dated tag, and `VERSION` says which one was built last.
+6. **Build and push images with `make image-build` and `make image-push`,** from `MusicRoomBackend/`. The Makefile picks the next `YYYYMMDD-NN` tag from Artifact Registry; don't tag images by hand.
+   *Why:* every image gets a unique, dated tag, with no version file for pull requests to clash over.
+
+7. **Release the backend with `make prepare-release TITLE="..."`.** Review the changelog in the pull request it opens, add the label `ready for release`, and merge it with a merge commit. Don't deploy by hand with `gcloud`.
+   *Why:* every deployment is tested and migrated first, and gets a `backend-*` tag that the next changelog starts from.
+
+8. **Put code changes into `dev`, never straight into `main`.** Release pull requests carry no file changes.
+   *Why:* the nightly release is what tests changes and brings them to `main`.

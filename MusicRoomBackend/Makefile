@@ -1,12 +1,6 @@
 # Build the backend image and push it to Google Artifact Registry (GAR).
 #
-# One-time setup:
-#   gcloud services enable artifactregistry.googleapis.com --project=projects-42
-#   gcloud artifacts repositories create musicroom --repository-format=docker \
-#     --location=asia-southeast1 --project=projects-42
-#   gcloud auth configure-docker asia-southeast1-docker.pkg.dev
-#   gcloud artifacts repositories set-cleanup-policies musicroom --project=projects-42 \
-#     --location=asia-southeast1 --policy=cleanup-policy.json --no-dry-run
+# One-time setup is in README.md, under "Deploying".
 
 SHELL := /bin/bash
 
@@ -15,25 +9,32 @@ REGION     ?= asia-southeast1
 REPOSITORY ?= musicroom
 IMAGE_NAME ?= musicroom-api
 
-IMAGE := $(REGION)-docker.pkg.dev/$(PROJECT_ID)/$(REPOSITORY)/$(IMAGE_NAME)
+REPOSITORY_PATH := $(REGION)-docker.pkg.dev/$(PROJECT_ID)/$(REPOSITORY)
+IMAGE := $(REPOSITORY_PATH)/$(IMAGE_NAME)
+# Carries the tag from image-build to image-push. Git ignores it.
+TAG_FILE := .image-tag
 
-.PHONY: image-build image-push
+.PHONY: image-build image-push prepare-release
 
-# Tags are YYYYMMDD-NN: NN counts up within a day and restarts at 01 on a new day.
-# VERSION holds the last tag built, and only changes when a build succeeds.
+# Open (or refresh) the release pull request. TITLE and DRY_RUN reach the script
+# through the environment. See README.md, "Releasing".
+prepare-release:
+	@python3 scripts/prepare_release.py
+
+# Tags are YYYYMMDD-NN (Singapore date). NN is one more than the highest tag already
+# in Artifact Registry for that day, so this needs gcloud to be signed in.
 image-build:
 	@set -euo pipefail; \
-	today=$$(date +%Y%m%d); \
-	last=$$(cat VERSION 2>/dev/null || true); \
-	index=1; \
-	if [[ $$last =~ ^$$today-([0-9]+)$$ ]]; then index=$$((10#$${BASH_REMATCH[1]} + 1)); fi; \
-	tag=$$(printf '%s-%02d' "$$today" "$$index"); \
+	today=$$(TZ=Asia/Singapore date +%Y%m%d); \
+	images=$$(gcloud artifacts docker images list "$(REPOSITORY_PATH)" --include-tags --format='value(package,tags)'); \
+	last=$$(awk -v image="$(IMAGE)" '$$1 == image' <<< "$$images" | { grep -oE "$$today-[0-9]+" || true; } | cut -d- -f2 | sort -n | tail -1); \
+	tag=$$(printf '%s-%02d' "$$today" $$((10#$${last:-0} + 1))); \
 	docker build --platform linux/amd64 --provenance=false --target production -t "$(IMAGE):$$tag" .; \
-	echo "$$tag" > VERSION; \
+	echo "$$tag" > $(TAG_FILE); \
 	echo "Built $(IMAGE):$$tag"
 
-# Pushes the tag in VERSION, so run image-build first.
+# Pushes the image that image-build just made.
 image-push:
 	@set -euo pipefail; \
-	tag=$$(cat VERSION); \
+	tag=$$(cat $(TAG_FILE)); \
 	docker push "$(IMAGE):$$tag"
