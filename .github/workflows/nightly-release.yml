@@ -1,0 +1,152 @@
+name: Nightly release
+
+# Every morning: build and test the latest dev (backend and iOS app). If everything
+# passes, fast-forward main to that exact commit. If anything fails, open (or update)
+# an issue that @mentions every contributor, so GitHub emails them.
+#
+# Scheduled workflows only run from the default branch (main), so this file has to
+# be on main before the schedule starts.
+on:
+  schedule:
+    - cron: "0 0 * * *" # 00:00 UTC = 08:00 Singapore time
+  workflow_dispatch:
+
+concurrency:
+  group: nightly-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Pin the dev commit once, so every job tests and merges the same one even if dev
+  # moves during the run.
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.dev.outputs.sha }}
+    steps:
+      - id: dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/dev" --jq .sha)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Testing dev at $sha" >> "$GITHUB_STEP_SUMMARY"
+
+  backend:
+    needs: resolve
+    uses: ./.github/workflows/backend-tests.yml
+    with:
+      ref: ${{ needs.resolve.outputs.sha }}
+
+  ios:
+    needs: resolve
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: MusicRoom
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+
+      # The app targets iOS 26.5, so it needs an Xcode that ships that SDK.
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Build and run unit tests on a simulator
+        run: |
+          set -euo pipefail
+          udid="$(xcrun simctl list devices available -j | jq -r '
+            [.devices | to_entries[] | select(.key | test("iOS")) | .value[]
+             | select(.name | startswith("iPhone"))][0].udid')"
+          if [ -z "$udid" ] || [ "$udid" = "null" ]; then
+            echo "::error::No iPhone simulator is available on this runner."
+            exit 1
+          fi
+          xcodebuild test \
+            -project MusicRoom.xcodeproj \
+            -scheme MusicRoom \
+            -destination "id=$udid" \
+            -only-testing:MusicRoomTests \
+            CODE_SIGNING_ALLOWED=NO
+
+  merge:
+    needs: [resolve, backend, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      # Fast-forward only: main ends up exactly at the commit that was just tested.
+      # If main has commits that dev doesn't, this fails and the team is alerted;
+      # bring those commits into dev first.
+      - name: Fast-forward main to the tested dev commit
+        env:
+          SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if ! git merge --ff-only "$SHA"; then
+            echo "::error::main has commits that are not on dev, so it cannot be fast-forwarded. Merge main into dev first."
+            exit 1
+          fi
+          git push origin HEAD:main
+          echo "main is now at $SHA" >> "$GITHUB_STEP_SUMMARY"
+
+  alert:
+    needs: [resolve, backend, ios, merge]
+    if: ${{ always() && contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      SHA: ${{ needs.resolve.outputs.sha }}
+      RESULTS: >-
+        resolve: ${{ needs.resolve.result }},
+        backend: ${{ needs.backend.result }},
+        ios: ${{ needs.ios.result }},
+        merge: ${{ needs.merge.result }}
+    steps:
+      - name: Open or update the failure issue
+        run: |
+          set -euo pipefail
+          mentions="$(gh api "repos/$GH_REPO/contributors" --paginate \
+            --jq '.[] | select(.type == "User") | "@" + .login' | sort -u | tr '\n' ' ')"
+          body="$(printf 'The nightly release failed, so main was **not** updated.\n\n- Run: %s\n- dev commit: `%s`\n- Job results: %s\n\n%s please take a look.\n' \
+            "$RUN_URL" "${SHA:-unknown}" "$RESULTS" "$mentions")"
+
+          gh label create nightly-failure --color B60205 \
+            --description "The nightly release failed" 2>/dev/null || true
+          issue="$(gh issue list --label nightly-failure --state open --limit 1 --json number --jq '.[0].number // empty')"
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "$body"
+          else
+            gh issue create --title "Nightly release failed" --label nightly-failure --body "$body"
+          fi
+
+  # Close the failure issue once a later run gets everything through.
+  all-clear:
+    needs: merge
+    if: ${{ success() }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          set -euo pipefail
+          for issue in $(gh issue list --label nightly-failure --state open --json number --jq '.[].number'); do
+            gh issue close "$issue" --comment "Fixed: the nightly release passed and main was updated (${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})."
+          done
