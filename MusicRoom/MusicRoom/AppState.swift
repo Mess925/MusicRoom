@@ -11,5 +11,6 @@ enum AppState {
     case splash
     case onboarding
     case welcome
+    case profileSetup
     case home
 }

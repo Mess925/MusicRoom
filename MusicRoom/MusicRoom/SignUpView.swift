@@ -15,6 +15,28 @@ struct SignUpView: View {
     @State private var email = ""
     @State private var password = ""
     @State private var confirmPassword = ""
+    @Environment(Session.self) private var session
+
+    private var trimmedEmail: String { email.trimmingCharacters(in: .whitespaces) }
+
+    /// The first thing wrong with the form, or nil when it's ready to submit.
+    /// Only shown for fields the user has started typing in.
+    private var problem: String? {
+        if !trimmedEmail.isEmpty && !(trimmedEmail.contains("@") && trimmedEmail.contains(".")) {
+            return "Enter a valid email address."
+        }
+        if !password.isEmpty && password.count < 8 {
+            return "Password must be at least 8 characters."
+        }
+        if !confirmPassword.isEmpty && confirmPassword != password {
+            return "Passwords don't match."
+        }
+        return nil
+    }
+
+    private var canSubmit: Bool {
+        problem == nil && !trimmedEmail.isEmpty && !password.isEmpty && !confirmPassword.isEmpty
+    }
 
     var body: some View {
         ZStack {
@@ -28,7 +50,7 @@ struct SignUpView: View {
                                 .font(.system(size: 28, weight: .bold, design: .serif))
                                 .foregroundStyle(CustomColors.textPrimary)
                             
-                            Text("Start tracking what you read, today.")
+                            Text("Start enjoying music with your friends")
                                 .font(.subheadline)
                                 .foregroundStyle(CustomColors.textSecondary)
                         }
@@ -70,25 +92,34 @@ struct SignUpView: View {
                                     .background(CustomColors.backgroundSecondary)
                                     .clipShape(RoundedRectangle(cornerRadius: 12))
                             }
+
+                            if let problem {
+                                Text(problem)
+                                    .font(.footnote)
+                                    .foregroundStyle(.red)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
                         }
-                        
+
                         Button {
-                            // Stub — swap for a real Supabase sign-up call, then
-                            // only transition to .home once it succeeds.
+                            // Stub — later: POST /auth/signup, and only move on
+                            // once the server says the account was created.
+                            session.email = trimmedEmail
                             // Deferred to the next run loop tick — same reason
                             // as SignInView's Sign In button.
                             DispatchQueue.main.async {
-                                appState = .home
+                                appState = .profileSetup
                             }
                         } label: {
                             Text("Create Account")
                                 .fontWeight(.medium)
                                 .frame(maxWidth: .infinity)
                                 .padding()
-                                .background(CustomColors.accentPrimary)
+                                .background(CustomColors.accentPrimary.opacity(canSubmit ? 1 : 0.4))
                                 .foregroundStyle(.white)
                                 .clipShape(RoundedRectangle(cornerRadius: 12))
                         }
+                        .disabled(!canSubmit)
                         
                         HStack(spacing: 4) {
                             Text("Already have an account?")
@@ -113,4 +144,5 @@ struct SignUpView: View {
 
 #Preview {
     SignUpView(appState: .constant(.welcome))
+        .environment(Session())
 }
