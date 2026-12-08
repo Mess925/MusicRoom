@@ -134,7 +134,8 @@ not on `main`.
 ```mermaid
 flowchart LR
     deploy-trigger["<b>Push to main</b><br/>or Run workflow"]
-    deploy-plan["<b>plan</b><br/>Merged RELEASE: pull request<br/>labelled ready for release?<br/>(Run workflow skips this)"]
+    deploy-plan["<b>plan</b><br/>Merged RELEASE: pull request<br/>labelled ready for release?<br/>Retries after a release merge<br/>(Run workflow skips this)"]
+    deploy-fail["<b>Fail</b><br/>Release merge, but no<br/>matching pull request"]
     deploy-skip["<b>Stop</b><br/>Not a release"]
 
     subgraph deploy-job["deploy"]
@@ -144,12 +145,13 @@ flowchart LR
         deploy-tag["<b>Tag the release</b><br/>backend-YYYYMMDD-NN"]
     end
 
-    deploy-sync["<b>sync-dev</b><br/>Bring main back into dev<br/>(release pull requests only)"]
+    deploy-sync["<b>sync-dev</b><br/>Bring main back into dev"]
     deploy-image-tags[("<b>Git tags</b><br/>image-YYYYMMDD-NN")]
     deploy-cloud-run["<b>Cloud Run</b>"]
 
     deploy-trigger --> deploy-plan
     deploy-plan -->|"no"| deploy-skip
+    deploy-plan -->|"release not found"| deploy-fail
     deploy-plan -->|"yes"| deploy-pick
     deploy-plan -->|"yes"| deploy-sync
     deploy-image-tags --> deploy-pick
@@ -164,7 +166,7 @@ flowchart LR
     classDef external fill:#ffc9c9,stroke:#1e1e1e,color:#1e1e1e
 
     class deploy-trigger person
-    class deploy-plan,deploy-skip,deploy-pick,deploy-migrate,deploy-release,deploy-tag,deploy-sync job
+    class deploy-plan,deploy-skip,deploy-fail,deploy-pick,deploy-migrate,deploy-release,deploy-tag,deploy-sync job
     class deploy-image-tags store
     class deploy-cloud-run external
 ```
