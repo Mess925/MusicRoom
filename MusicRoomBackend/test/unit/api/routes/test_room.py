@@ -5,7 +5,7 @@ import uuid
 from httpx import AsyncClient
 
 from app.core.tokens import ACCESS_CODE_LENGTH
-from tests.fakes import FakeSession
+from test.fakes import FakeSession
 
 
 async def test_create_public_room_returns_an_id_and_no_access_code(client: AsyncClient) -> None:

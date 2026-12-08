@@ -3,7 +3,7 @@
 from httpx import AsyncClient
 
 from app.core.config import settings
-from tests.fakes import FakeRedis, FakeSession
+from test.fakes import FakeRedis, FakeSession
 
 
 async def test_health_ok_when_both_dependencies_answer(client: AsyncClient) -> None:

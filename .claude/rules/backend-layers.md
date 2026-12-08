@@ -1,7 +1,7 @@
 ---
 paths:
   - "MusicRoomBackend/src/**/*.py"
-  - "MusicRoomBackend/tests/**/*.py"
+  - "MusicRoomBackend/test/**/*.py"
 ---
 
 # Backend layers: database models vs API schemas
