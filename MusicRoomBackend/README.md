@@ -296,6 +296,7 @@ orchestrator or uptime monitor.
 | `redis`             | 8.1.0     | Async Redis client                      |
 | `pydantic`          | 2.13.4    | Schemas and validation                  |
 | `pydantic-settings` | 2.15.0    | Env-driven configuration                |
+| `email-validator`   | 2.x       | Email checking for Pydantic schemas     |
 | `ruff`              | 0.16.3    | Lint + format (dev group)               |
 | `pytest`            | 9.1.1     | Test runner (dev group)                 |
 | `pytest-asyncio`    | 1.4.0     | `async def` tests, `asyncio_mode = auto` (dev group) |
@@ -344,8 +345,8 @@ Python 3.13 on `python:3.13-slim`. Exact pins live in `uv.lock`.
     │   ├── openapi.py      # API description, tags, servers, Swagger UI options
     │   ├── redis.py        # connection pool + get_redis dependency
     │   └── tokens.py       # room access codes
-    ├── models/room.py      # rooms table
-    ├── schemas/room.py     # request / response bodies
+    ├── models/             # room.py (rooms table), user.py (users table)
+    ├── schemas/            # room.py: request / response bodies; auth.py: empty so far
     └── db/
         ├── base.py         # DeclarativeBase — ORM models subclass this
         └── session.py      # async engine + get_session dependency
@@ -555,8 +556,8 @@ gcloud run services add-iam-policy-binding musicroom-api --project=projects-42 \
 
 ## Not built yet
 
-- **Auth.** No users, sessions, JWT, or social login. Deleting a room relies on a
-  confirmation code as a stand-in.
+- **Auth.** There is a `users` table, but no sign-up or sign-in routes, sessions,
+  JWT or social login. Deleting a room relies on a confirmation code as a stand-in.
 - **Most domain endpoints.** The services in `REQUIREMENT.md` (track vote,
   control delegation, playlist editor) do not exist.
 - **Real-time transport.** No WebSocket layer yet.
