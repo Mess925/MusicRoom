@@ -4,12 +4,11 @@ FastAPI backend for the Music Room platform. PostgreSQL for persistence, Redis
 for caching/real-time state, [uv](https://docs.astral.sh/uv/) for dependencies,
 Docker Compose for the dev environment.
 
-> **Status: scaffolding.** The runtime is wired end to end and the API reference
-> is live, but there is **no domain logic, no ORM models and no migrations yet**.
-> The only endpoints are a service banner and a health check. See
-> [What's included](#whats-included) for the exact inventory and
-> [Not built yet](#not-built-yet) for what's deliberately missing. The test
-> harness is wired up — see [Testing](#testing).
+> **Status: early.** Rooms can be created, joined and deleted. Auth, tracks,
+> votes and real-time updates are not built yet. See
+> [What's included](#whats-included) for the inventory,
+> [Not built yet](#not-built-yet) for what's missing and
+> [Deploying](#deploying) for how it is released.
 
 ---
 
@@ -17,10 +16,11 @@ Docker Compose for the dev environment.
 
 | Tool           | Version              | Notes                                        |
 | -------------- | -------------------- | -------------------------------------------- |
-| Docker Engine  | 24+ with Compose v2  | The only hard requirement                     |
-| `uv`           | 0.9+                 | Optional — only to change deps or run on host |
+| Docker Engine  | 24+ with Compose v2  | Runs the dev stack and builds images          |
+| `uv`           | 0.9+                 | Migrations, changing deps, running on host    |
+| `gcloud`, `gh`, `make` | any recent   | Only for [deploying](#deploying)              |
 
-You do **not** need Python installed locally. Everything runs in containers.
+The API, Postgres and Redis all run in containers.
 
 ---
 
@@ -47,6 +47,12 @@ Compose waits for the Postgres and Redis healthchecks to pass before starting
 the API, so there is no start-order race.
 
 Add `-d` to run detached: `docker compose up --build -d`.
+
+Then create the tables (the room routes need them):
+
+```sh
+uv run alembic upgrade head
+```
 
 ### 3. Check it came up
 
@@ -260,6 +266,10 @@ Postgres and Redis both declare healthchecks; `api` has
 | ------ | ---------------- | -------------------------------------------------------- |
 | `GET`  | `/`              | Service banner: name, version, environment, doc links    |
 | `GET`  | `/health`        | Pings Postgres (`SELECT 1`) and Redis (`PING`)           |
+| `POST` | `/rooms/public`  | Create a public room                                     |
+| `POST` | `/rooms/private` | Create a private room; returns its access code           |
+| `POST` | `/rooms/{room_id}/join` | Join a room; private rooms need the access code   |
+| `DELETE` | `/rooms/{room_id}` | Delete a room; needs a confirmation code             |
 | `GET`  | `/docs`          | Swagger UI                                               |
 | `GET`  | `/redoc`         | ReDoc                                                    |
 | `GET`  | `/openapi.json`  | OpenAPI 3.1 schema                                       |
@@ -282,7 +292,7 @@ orchestrator or uptime monitor.
 | `uvicorn[standard]` | 0.52.4    | ASGI server                             |
 | `sqlalchemy[asyncio]` | 2.0.52  | ORM — async engine and sessions         |
 | `asyncpg`           | 0.31.0    | Async PostgreSQL driver                 |
-| `alembic`           | 1.19.1    | Migrations — installed, not initialized |
+| `alembic`           | 1.19.1    | Database migrations                     |
 | `redis`             | 8.1.0     | Async Redis client                      |
 | `pydantic`          | 2.13.4    | Schemas and validation                  |
 | `pydantic-settings` | 2.15.0    | Env-driven configuration                |
@@ -300,6 +310,11 @@ Python 3.13 on `python:3.13-slim`. Exact pins live in `uv.lock`.
 .
 ├── docker-compose.yaml     # api + postgres + redis, healthchecks, volumes
 ├── Dockerfile              # multi-stage: base → development / production
+├── Makefile                # prepare-release, image-build, image-push
+├── scripts/                # prepare_release.py: opens the release pull request
+├── cleanup-policy.json     # Artifact Registry: keep the 5 newest images
+├── alembic.ini             # migration config
+├── alembic/versions/       # one file per migration
 ├── pyproject.toml          # dependencies (uv)
 ├── uv.lock                 # resolved versions — committed, used with --frozen
 ├── .env.example            # every configurable value, with defaults
@@ -322,11 +337,15 @@ Python 3.13 on `python:3.13-slim`. Exact pins live in `uv.lock`.
     ├── api/
     │   ├── router.py       # aggregate router — mount new routers here
     │   └── routes/
-    │       └── health.py   # GET /health
+    │       ├── health.py   # GET /health
+    │       └── room.py     # create, join, delete rooms
     ├── core/
     │   ├── config.py       # Settings, loaded from env / .env
     │   ├── openapi.py      # API description, tags, servers, Swagger UI options
-    │   └── redis.py        # connection pool + get_redis dependency
+    │   ├── redis.py        # connection pool + get_redis dependency
+    │   └── tokens.py       # room access codes
+    ├── models/room.py      # rooms table
+    ├── schemas/room.py     # request / response bodies
     └── db/
         ├── base.py         # DeclarativeBase — ORM models subclass this
         └── session.py      # async engine + get_session dependency
@@ -376,32 +395,170 @@ variable.
 | `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`              | 5, 10                | SQLAlchemy connection pool sizing        |
 | `DOCS_ENABLED`, `DOCS_URL`, `REDOC_URL`, `OPENAPI_URL` | true, `/docs`, `/redoc`, `/openapi.json` | `DOCS_ENABLED=false` makes all three 404 |
 
-### Production image
+---
 
-The Dockerfile is multi-stage; Compose uses `target: development`. Building
-`--target production` instead gives you no dev dependencies, no `--reload`, and
-a non-root `app` user:
+## Deploying
+
+The backend runs on Cloud Run, from images in Google Artifact Registry, in the
+GCP project `projects-42`, region `asia-southeast1`.
+
+### Releasing
+
+Releasing takes two steps: build an image on the way into `dev`, then deploy it
+from `main`.
+
+**1. Build.** Label your pull request into `dev` with `Build & Push Image`. When
+it merges, `.github/workflows/build-image.yml` tests the commit, pushes the image
+and records its commit in an `image-<tag>` git tag.
+
+**2. Deploy.** The image's commit has to be on `main`. The nightly release brings
+it there; to do it sooner, run `make sync-main`. Then:
 
 ```sh
-docker build --target production -t musicroom-api:prod .
+make prepare-release TITLE="Add room search"
+```
+
+1. The command opens a pull request into `main` titled `RELEASE: Add room search`,
+   holding one empty commit. Its description names the image and lists what is new
+   in it since the last release. Your branch and uncommitted files are not
+   touched. Add `DRY_RUN=1` to preview it without creating anything.
+2. Review the changelog, add the label `ready for release`, and merge **with a
+   merge commit**. The label must be on it before you merge.
+3. `.github/workflows/deploy-backend.yml` takes the latest image, runs
+   `alembic upgrade head` from it (Cloud Run job `musicroom-migrate`), deploys
+   `musicroom-api`, and tags the commit `backend-<image tag>`.
+4. It also brings `main` back into `dev`, so the nightly can keep fast-forwarding.
+
+The deploy stops if the latest image's commit is not on `main` yet. If a newer
+image is built while the pull request is open, run `make prepare-release` again
+to refresh the changelog before you merge: the merge deploys the latest image.
+
+If a deploy fails, fix the cause and re-run it, or go to Actions →
+**Deploy backend** → Run workflow on `main`. To roll back, send traffic to an
+earlier revision in the Cloud Run console. Migrations are not rolled back.
+
+### Getting `dev` into `main` by hand
+
+```sh
+make sync-main     # shows the commits, asks, then fast-forwards main to dev
+```
+
+Use this, not a pull request from `dev` into `main`: a merge, squash or rebase
+there gives `main` commits that `dev` lacks, and the nightly then fails. If that
+has already happened, `make sync-main` repairs it by merging `main` back into
+`dev`. It runs no tests, unlike the nightly release.
+
+### Images
+
+CI builds the images. To build or push one yourself, for testing:
+
+```sh
+make image-build   # production target, linux/amd64
+make image-push    # push the image just built
+```
+
+Images pushed by hand have no `image-*` git tag, so they are never deployed.
+
+The image is
+`asia-southeast1-docker.pkg.dev/projects-42/musicroom/musicroom-api:<tag>`. Tags
+are `YYYYMMDD-NN`: one more than the highest already in the registry for that day
+(Singapore time). `cleanup-policy.json` keeps the 5 newest images; cleanup takes
+effect within about a day.
+
+### One-time setup
+
+> Already done for `projects-42`: you only need this for a new project. Postgres is
+> hosted on Neon (version 17) and Redis on Upstash, both in Singapore. Their URLs
+> are in Secret Manager, in this form (Neon's direct host, not the pooled one):
+> `postgresql+asyncpg://USER:PASSWORD@HOST/DB?ssl=require` and
+> `rediss://default:PASSWORD@HOST:6379`. Cloud SQL or Memorystore would need extra
+> connection flags in the workflow.
+
+Run from `MusicRoomBackend/`:
+
+```sh
+P=projects-42
+R=asia-southeast1
+API=musicroom-api@$P.iam.gserviceaccount.com
+DEPLOYER=github-deployer@$P.iam.gserviceaccount.com
+BUILDER=github-builder@$P.iam.gserviceaccount.com
+
+gcloud services enable artifactregistry.googleapis.com run.googleapis.com \
+  secretmanager.googleapis.com iamcredentials.googleapis.com sts.googleapis.com --project=$P
+
+# Image repository (skip "create" if it exists)
+gcloud artifacts repositories create musicroom --repository-format=docker --location=$R --project=$P
+gcloud artifacts repositories set-cleanup-policies musicroom --project=$P --location=$R \
+  --policy=cleanup-policy.json --no-dry-run
+gcloud auth configure-docker $R-docker.pkg.dev
+
+# Service accounts: one the app runs as, one GitHub builds with, one it deploys with
+gcloud iam service-accounts create musicroom-api --project=$P
+gcloud iam service-accounts create github-deployer --project=$P
+gcloud iam service-accounts create github-builder --project=$P
+
+# Secrets (paste your real URLs; never commit them)
+read -rs DB_URL && printf '%s' "$DB_URL" | gcloud secrets create database-url --data-file=- --project=$P
+read -rs REDIS && printf '%s' "$REDIS" | gcloud secrets create redis-url --data-file=- --project=$P
+for s in database-url redis-url; do
+  gcloud secrets add-iam-policy-binding $s --project=$P \
+    --member=serviceAccount:$API --role=roles/secretmanager.secretAccessor
+done
+
+# The builder may only push images
+gcloud artifacts repositories add-iam-policy-binding musicroom --location=$R --project=$P \
+  --member=serviceAccount:$BUILDER --role=roles/artifactregistry.writer
+
+# What the deployer may do
+gcloud projects add-iam-policy-binding $P --condition=None \
+  --member=serviceAccount:$DEPLOYER --role=roles/run.developer
+gcloud artifacts repositories add-iam-policy-binding musicroom --location=$R --project=$P \
+  --member=serviceAccount:$DEPLOYER --role=roles/artifactregistry.reader
+gcloud iam service-accounts add-iam-policy-binding $API --project=$P \
+  --member=serviceAccount:$DEPLOYER --role=roles/iam.serviceAccountUser
+
+# Let GitHub sign in without a key file, only from this repository's main and dev
+gcloud iam workload-identity-pools create github --location=global --project=$P
+gcloud iam workload-identity-pools providers create-oidc musicroom --project=$P \
+  --location=global --workload-identity-pool=github \
+  --issuer-uri=https://token.actions.githubusercontent.com \
+  --attribute-mapping=google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref \
+  --attribute-condition="assertion.repository=='Mess925/MusicRoom' && assertion.ref in ['refs/heads/main','refs/heads/dev']"
+NUMBER=$(gcloud projects describe $P --format='value(projectNumber)')
+# dev may act only as the builder, main only as the deployer
+POOL=principalSet://iam.googleapis.com/projects/$NUMBER/locations/global/workloadIdentityPools/github
+gcloud iam service-accounts add-iam-policy-binding $BUILDER --project=$P \
+  --role=roles/iam.workloadIdentityUser --member="$POOL/attribute.ref/refs/heads/dev"
+gcloud iam service-accounts add-iam-policy-binding $DEPLOYER --project=$P \
+  --role=roles/iam.workloadIdentityUser --member="$POOL/attribute.ref/refs/heads/main"
+
+# GitHub side
+gh variable set GCP_WORKLOAD_IDENTITY_PROVIDER \
+  --body "projects/$NUMBER/locations/global/workloadIdentityPools/github/providers/musicroom"
+gh variable set GCP_DEPLOY_SERVICE_ACCOUNT --body "$DEPLOYER"
+gh variable set GCP_BUILD_SERVICE_ACCOUNT --body "$BUILDER"
+gh label create "Build & Push Image" --description "Build an image when this merges into dev"
+gh label create "ready for release" --description "Deploy when this RELEASE: pull request merges"
+```
+
+After the first release:
+
+```sh
+# Only if the API should be public. It has no auth yet, so anyone could call it.
+gcloud run services add-iam-policy-binding musicroom-api --project=projects-42 \
+  --region=asia-southeast1 --member=allUsers --role=roles/run.invoker
 ```
 
 ---
 
 ## Not built yet
 
-Deliberately absent — this is the scaffold, not the application:
-
-- **ORM models.** `db/base.py` holds an empty `Base`; no tables are defined and
-  nothing creates a schema.
-- **Migrations.** Alembic is installed but not initialized (no `alembic.ini`, no
-  `versions/`). Run `alembic init` when the first model lands.
-- **Auth.** No users, sessions, JWT, or social login.
-- **Domain endpoints.** None of the services in `REQUIREMENT.md` (track vote,
-  control delegation, playlist editor) exist.
-- **CI.** No pipeline — the suite exists (`./test.sh`) but nothing runs it on
-  push.
+- **Auth.** No users, sessions, JWT, or social login. Deleting a room relies on a
+  confirmation code as a stand-in.
+- **Most domain endpoints.** The services in `REQUIREMENT.md` (track vote,
+  control delegation, playlist editor) do not exist.
 - **Real-time transport.** No WebSocket layer yet.
+- **A live deployment.** The setup is in place, but nothing has been released yet.
 
 ## Troubleshooting
 

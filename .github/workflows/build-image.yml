@@ -1,0 +1,87 @@
+name: Build and push image
+
+# When a pull request labelled "Build & Push Image" is merged into dev: test that commit,
+# build the backend image, push it to Artifact Registry and record which commit it came
+# from in an "image-<tag>" git tag. deploy-backend.yml deploys the latest of those.
+#
+# One-time GCP and GitHub setup is in MusicRoomBackend/README.md.
+on:
+  push:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+env:
+  REGION: asia-southeast1
+
+jobs:
+  # Did this push merge a labelled pull request?
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      build: ${{ steps.pr.outputs.build }}
+    steps:
+      - id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
+            jq -r --arg sha "$GITHUB_SHA" '[.[] | select(
+              .base.ref == "dev" and .merged_at != null and .merge_commit_sha == $sha
+              and any(.labels[]; .name == "Build & Push Image"))][0].number // empty')"
+          if [ -n "$pr" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "Building for pull request #$pr" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "No labelled pull request, so no image." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  test:
+    needs: plan
+    if: ${{ needs.plan.outputs.build == 'true' }}
+    uses: ./.github/workflows/backend-tests.yml
+    with:
+      ref: ${{ github.sha }}
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # One at a time, so two builds never take the same tag.
+    concurrency:
+      group: build-image
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_BUILD_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v3
+
+      - name: Build and push the image
+        working-directory: MusicRoomBackend
+        run: |
+          set -euo pipefail
+          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+          make image-build image-push
+          echo "TAG=$(cat .image-tag)" >> "$GITHUB_ENV"
+
+      - name: Record the commit the image was built from
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/image-$TAG" -f sha="$GITHUB_SHA" --silent
+          echo "Pushed image $TAG (commit $GITHUB_SHA)" >> "$GITHUB_STEP_SUMMARY"
