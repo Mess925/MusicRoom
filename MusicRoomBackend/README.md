@@ -467,8 +467,11 @@ effect within about a day.
 
 ### One-time setup
 
-> These commands and the workflow have not been run end to end yet. You need a
-> hosted Postgres and Redis first. Cloud SQL or Memorystore also need extra
+> Already done for `projects-42`: you only need this for a new project. Postgres is
+> hosted on Neon (version 17) and Redis on Upstash, both in Singapore. Their URLs
+> are in Secret Manager, in this form (Neon's direct host, not the pooled one):
+> `postgresql+asyncpg://USER:PASSWORD@HOST/DB?ssl=require` and
+> `rediss://default:PASSWORD@HOST:6379`. Cloud SQL or Memorystore would need extra
 > connection flags in the workflow.
 
 Run from `MusicRoomBackend/`:
@@ -555,8 +558,7 @@ gcloud run services add-iam-policy-binding musicroom-api --project=projects-42 \
 - **Most domain endpoints.** The services in `REQUIREMENT.md` (track vote,
   control delegation, playlist editor) do not exist.
 - **Real-time transport.** No WebSocket layer yet.
-- **A live deployment.** The pipeline exists, but the one-time setup, database and
-  Redis are not in place.
+- **A live deployment.** The setup is in place, but nothing has been released yet.
 
 ## Troubleshooting
 
