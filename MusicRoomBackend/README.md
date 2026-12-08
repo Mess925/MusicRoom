@@ -272,10 +272,10 @@ Postgres and Redis both declare healthchecks; `api` has
 | ------ | ---------------- | -------------------------------------------------------- |
 | `GET`  | `/`              | Service banner: name, version, environment, doc links    |
 | `GET`  | `/health`        | Pings Postgres (`SELECT 1`) and Redis (`PING`)           |
-| `POST` | `/rooms/public`  | Create a public room                                     |
-| `POST` | `/rooms/private` | Create a private room; returns its access code           |
+| `POST` | `/rooms/public`  | Create a public room (needs an access token)             |
+| `POST` | `/rooms/private` | Create a private room; returns its access code (needs an access token) |
 | `POST` | `/rooms/{room_id}/join` | Join a room; private rooms need the access code   |
-| `DELETE` | `/rooms/{room_id}` | Delete a room; needs a confirmation code             |
+| `DELETE` | `/rooms/{room_id}` | Delete a room (owner only)                         |
 | `POST` | `/auth/signup`   | Create an email and password account; returns tokens     |
 | `POST` | `/auth/signin`   | Sign in; returns tokens. Rate limited per email          |
 | `POST` | `/auth/refresh`  | Exchange a refresh token for a new pair                  |
@@ -594,8 +594,7 @@ gh label create "ready for release" --description "Deploy when this RELEASE: pul
 After the first release:
 
 ```sh
-# Only if the API should be public. The room routes need no sign-in yet, so anyone
-# could create or delete rooms.
+# Only if the API should be public. Anyone can then sign up and create rooms.
 gcloud run services add-iam-policy-binding musicroom-api --project=projects-42 \
   --region=asia-southeast1 --member=allUsers --role=roles/run.invoker
 ```
@@ -606,8 +605,8 @@ gcloud run services add-iam-policy-binding musicroom-api --project=projects-42 \
 
 - **The rest of auth.** Email verification, password reset, social login and
   account linking.
-- **Room ownership.** The room routes need no sign-in, and deleting a room relies
-  on a confirmation code as a stand-in. For a public room that code is its id.
+- **Room members.** Joining needs no sign-in and nothing records who is in a
+  room.
 - **Most domain endpoints.** The services in `REQUIREMENT.md` (track vote,
   control delegation, playlist editor) do not exist.
 - **Real-time transport.** No WebSocket layer yet.

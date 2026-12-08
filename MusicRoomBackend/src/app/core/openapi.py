@@ -39,7 +39,8 @@ TAGS_METADATA = [
     {
         "name": "rooms",
         "description": "Create and join listening rooms. Public rooms join with just "
-        "the room id; private rooms also need the access code generated at creation.",
+        "the room id; private rooms also need the access code generated at creation. "
+        "Creating a room needs a signed-in user, who alone can delete it.",
     },
 ]
 
