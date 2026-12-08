@@ -482,7 +482,8 @@ image is built while the pull request is open, run `make prepare-release` again
 to refresh the changelog before you merge: the merge deploys the latest image.
 
 If a deploy fails, fix the cause and re-run it, or go to Actions →
-**Deploy backend** → Run workflow on `main`. To roll back, send traffic to an
+**Deploy backend** → Run workflow on `main`. The run also fails if you merge a
+release pull request that has the wrong title or no label. To roll back, send traffic to an
 earlier revision in the Cloud Run console. Migrations are not rolled back.
 
 ### Getting `dev` into `main` by hand
