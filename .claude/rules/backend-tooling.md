@@ -34,4 +34,4 @@ paths:
    *Why:* the nightly release is what tests changes and brings them to `main`.
 
 9. **To get `dev` into `main` by hand, use `make sync-main`,** never a pull request from `dev` into `main`.
-   *Why:* it only fast-forwards `main`, so the release check and the nightly release keep working.
+   *Why:* it leaves `main` and `dev` on the same commit, so the release check passes straight away.

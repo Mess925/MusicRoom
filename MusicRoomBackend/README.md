@@ -447,9 +447,9 @@ make sync-main     # shows the commits, asks, then fast-forwards main to dev
 ```
 
 Use this, not a pull request from `dev` into `main`: a merge, squash or rebase
-there gives `main` commits that `dev` lacks, and the nightly then fails. If that
-has already happened, `make sync-main` repairs it by merging `main` back into
-`dev`. It runs no tests, unlike the nightly release.
+there gives `main` commits that `dev` lacks. `make sync-main` and the nightly
+release both repair that by merging `main` back into `dev`, but until then the
+branches differ. `make sync-main` runs no tests, unlike the nightly release.
 
 ### Images
 
