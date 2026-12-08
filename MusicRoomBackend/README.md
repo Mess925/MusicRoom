@@ -163,7 +163,7 @@ uv run uvicorn app.main:app --reload --app-dir src
 
 ## Testing
 
-`pytest` + `pytest-asyncio`, driven by one script at the repo root:
+`pytest` + `pytest-asyncio`, driven by one script, `test.sh`, in `MusicRoomBackend/`:
 
 ```sh
 ./test.sh                    # unit tests
@@ -311,7 +311,7 @@ Python 3.13 on `python:3.13-slim`. Exact pins live in `uv.lock`.
 ├── docker-compose.yaml     # api + postgres + redis, healthchecks, volumes
 ├── Dockerfile              # multi-stage: base → development / production
 ├── Makefile                # prepare-release, image-build, image-push
-├── scripts/                # prepare_release.py: opens the release pull request
+├── scripts/                # prepare_release.py (release pull request), sync_main.sh
 ├── cleanup-policy.json     # Artifact Registry: keep the 5 newest images
 ├── alembic.ini             # migration config
 ├── alembic/versions/       # one file per migration
@@ -400,16 +400,18 @@ variable.
 ## Deploying
 
 The backend runs on Cloud Run, from images in Google Artifact Registry, in the
-GCP project `projects-42`, region `asia-southeast1`.
+GCP project `projects-42`, region `asia-southeast1`. Diagrams of every workflow are in
+[`docs/workflows.md`](../docs/workflows.md).
 
 ### Releasing
 
 Releasing takes two steps: build an image on the way into `dev`, then deploy it
 from `main`.
 
-**1. Build.** Label your pull request into `dev` with `Build & Push Image`. When
-it merges, `.github/workflows/build-image.yml` tests the commit, pushes the image
-and records its commit in an `image-<tag>` git tag.
+**1. Build.** Label your pull request into `dev` with `Build & Push Image`
+**before you merge it**; adding the label afterwards builds nothing. On merge,
+`.github/workflows/build-image.yml` tests the commit, pushes the image and records
+its commit in an `image-<tag>` git tag.
 
 **2. Deploy.** The image's commit has to be on `main`. The nightly release brings
 it there; to do it sooner, run `make sync-main`. Then:
