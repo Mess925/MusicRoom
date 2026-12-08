@@ -117,7 +117,7 @@ docker compose down                 # stop everything
 ./test.sh                           # run the tests (see Testing)
 
 # Shell into a service
-docker compose exec api bash
+docker compose exec api sh
 docker compose exec postgres psql -U musicroom -d musicroom
 docker compose exec redis redis-cli
 ```
@@ -340,7 +340,7 @@ also reveals whether an email has an account.
 | `pytest-cov`        | 7.1.0     | Coverage reporting (dev group)           |
 | `httpx`             | 0.28.1    | In-process ASGI test client (dev group)  |
 
-Python 3.13 on `python:3.13-slim`. Exact pins live in `uv.lock`.
+Python 3.13 on `python:3.13-alpine`. Exact pins live in `uv.lock`.
 
 ### Project layout
 
