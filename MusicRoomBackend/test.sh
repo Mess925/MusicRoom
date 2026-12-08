@@ -55,7 +55,9 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
-pytest_cmd=(pytest "${select_args[@]}" "${pytest_args[@]}")
+# macOS ships Bash 3.2, where expanding an empty array under `set -u` is an error.
+# `${a[@]+"${a[@]}"}` expands to nothing instead.
+pytest_cmd=(pytest ${select_args[@]+"${select_args[@]}"} ${pytest_args[@]+"${pytest_args[@]}"})
 
 if [[ $runner == auto ]]; then
   if command -v uv >/dev/null 2>&1; then

@@ -5,6 +5,7 @@ A monorepo with two parts:
 - `MusicRoom/`: the iOS app (SwiftUI and SwiftData).
 - `MusicRoomBackend/`: the API (FastAPI, async SQLAlchemy 2 on PostgreSQL 17, Redis, Alembic, managed with `uv`).
 - `docs/architecture.md`: the architecture diagram (Mermaid, previews on GitHub). See `.claude/rules/architecture.md`.
+- `docs/workflows.md`: diagrams of CI, image builds, releases and the `dev` to `main` sync.
 
 ## Rules: required
 

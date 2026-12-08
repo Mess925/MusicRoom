@@ -6,5 +6,6 @@ here as they land.
 """
 
 from app.models.room import Room, RoomVisibility
+from app.models.user import User
 
-__all__ = ["Room", "RoomVisibility"]
+__all__ = ["Room", "RoomVisibility", "User"]

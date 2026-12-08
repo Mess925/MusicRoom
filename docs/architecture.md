@@ -16,7 +16,7 @@ flowchart LR
         queue-logic["<b>Queue logic</b><br/>Order by votes, then time added<br/>Playing track stays fixed"]
     end
 
-    postgres[("<b>PostgreSQL 17 (Alembic)</b><br/>rooms: id, name, visibility,<br/>access_code, created_at<br/>Planned: users, room_members,<br/>tracks, room_tracks, votes<br/>(one vote per user per track)")]
+    postgres[("<b>PostgreSQL 17 (Alembic)</b><br/>rooms: id, name, visibility,<br/>access_code, created_at<br/>users: id, email, hashed_password,<br/>display_name, avatar, created_at<br/>Planned: room_members,<br/>tracks, room_tracks, votes<br/>(one vote per user per track)")]
     redis["<b>Redis</b><br/>Connection pool, health check PING<br/>Planned: pub/sub so every<br/>worker sees room events"]
     music-provider["<b>Music provider</b><br/>Track catalog<br/>Audio streaming"]
 

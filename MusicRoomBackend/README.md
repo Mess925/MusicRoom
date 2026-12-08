@@ -163,7 +163,7 @@ uv run uvicorn app.main:app --reload --app-dir src
 
 ## Testing
 
-`pytest` + `pytest-asyncio`, driven by one script at the repo root:
+`pytest` + `pytest-asyncio`, driven by one script, `test.sh`, in `MusicRoomBackend/`:
 
 ```sh
 ./test.sh                    # unit tests
@@ -296,6 +296,7 @@ orchestrator or uptime monitor.
 | `redis`             | 8.1.0     | Async Redis client                      |
 | `pydantic`          | 2.13.4    | Schemas and validation                  |
 | `pydantic-settings` | 2.15.0    | Env-driven configuration                |
+| `email-validator`   | 2.x       | Email checking for Pydantic schemas     |
 | `ruff`              | 0.16.3    | Lint + format (dev group)               |
 | `pytest`            | 9.1.1     | Test runner (dev group)                 |
 | `pytest-asyncio`    | 1.4.0     | `async def` tests, `asyncio_mode = auto` (dev group) |
@@ -311,7 +312,7 @@ Python 3.13 on `python:3.13-slim`. Exact pins live in `uv.lock`.
 ├── docker-compose.yaml     # api + postgres + redis, healthchecks, volumes
 ├── Dockerfile              # multi-stage: base → development / production
 ├── Makefile                # prepare-release, image-build, image-push
-├── scripts/                # prepare_release.py: opens the release pull request
+├── scripts/                # prepare_release.py (release pull request), sync_main.sh
 ├── cleanup-policy.json     # Artifact Registry: keep the 5 newest images
 ├── alembic.ini             # migration config
 ├── alembic/versions/       # one file per migration
@@ -344,8 +345,8 @@ Python 3.13 on `python:3.13-slim`. Exact pins live in `uv.lock`.
     │   ├── openapi.py      # API description, tags, servers, Swagger UI options
     │   ├── redis.py        # connection pool + get_redis dependency
     │   └── tokens.py       # room access codes
-    ├── models/room.py      # rooms table
-    ├── schemas/room.py     # request / response bodies
+    ├── models/             # room.py (rooms table), user.py (users table)
+    ├── schemas/            # room.py: request / response bodies; auth.py: empty so far
     └── db/
         ├── base.py         # DeclarativeBase — ORM models subclass this
         └── session.py      # async engine + get_session dependency
@@ -400,16 +401,18 @@ variable.
 ## Deploying
 
 The backend runs on Cloud Run, from images in Google Artifact Registry, in the
-GCP project `projects-42`, region `asia-southeast1`.
+GCP project `projects-42`, region `asia-southeast1`. Diagrams of every workflow are in
+[`docs/workflows.md`](../docs/workflows.md).
 
 ### Releasing
 
 Releasing takes two steps: build an image on the way into `dev`, then deploy it
 from `main`.
 
-**1. Build.** Label your pull request into `dev` with `Build & Push Image`. When
-it merges, `.github/workflows/build-image.yml` tests the commit, pushes the image
-and records its commit in an `image-<tag>` git tag.
+**1. Build.** Label your pull request into `dev` with `Build & Push Image`
+**before you merge it**; adding the label afterwards builds nothing. On merge,
+`.github/workflows/build-image.yml` tests the commit, pushes the image and records
+its commit in an `image-<tag>` git tag.
 
 **2. Deploy.** The image's commit has to be on `main`. The nightly release brings
 it there; to do it sooner, run `make sync-main`. Then:
@@ -553,8 +556,8 @@ gcloud run services add-iam-policy-binding musicroom-api --project=projects-42 \
 
 ## Not built yet
 
-- **Auth.** No users, sessions, JWT, or social login. Deleting a room relies on a
-  confirmation code as a stand-in.
+- **Auth.** There is a `users` table, but no sign-up or sign-in routes, sessions,
+  JWT or social login. Deleting a room relies on a confirmation code as a stand-in.
 - **Most domain endpoints.** The services in `REQUIREMENT.md` (track vote,
   control delegation, playlist editor) do not exist.
 - **Real-time transport.** No WebSocket layer yet.
