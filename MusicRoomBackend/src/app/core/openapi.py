@@ -5,9 +5,8 @@ Backend API for **Music Room** — the single source of truth for the platform.
 Mobile clients act as remote controls: they hold no authoritative state and
 perform no business logic locally.
 
-This deployment is **scaffolding only**. The service, database and cache
-connections are wired up and observable through `GET /health`; no domain
-endpoints exist yet.
+Accounts, profiles and rooms are available. Tracks, votes and live updates are
+not built yet.
 
 ### Conventions
 
@@ -27,6 +26,15 @@ TAGS_METADATA = [
     {
         "name": "root",
         "description": "Service banner and pointers to the API reference.",
+    },
+    {
+        "name": "auth",
+        "description": "Email and password sign up and sign in. Returns a short-lived "
+        "access token and a single-use refresh token.",
+    },
+    {
+        "name": "users",
+        "description": "The signed-in user's own profile.",
     },
     {
         "name": "rooms",

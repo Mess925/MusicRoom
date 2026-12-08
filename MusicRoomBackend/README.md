@@ -4,8 +4,8 @@ FastAPI backend for the Music Room platform. PostgreSQL for persistence, Redis
 for caching/real-time state, [uv](https://docs.astral.sh/uv/) for dependencies,
 Docker Compose for the dev environment.
 
-> **Status: early.** Rooms can be created, joined and deleted. Auth, tracks,
-> votes and real-time updates are not built yet. See
+> **Status: early.** Accounts, profiles and rooms work. Tracks, votes and
+> real-time updates are not built yet. See
 > [What's included](#whats-included) for the inventory,
 > [Not built yet](#not-built-yet) for what's missing and
 > [Deploying](#deploying) for how it is released.
@@ -32,8 +32,14 @@ The API, Postgres and Redis all run in containers.
 cp .env.example .env
 ```
 
-`.env` is git-ignored and holds all configuration. Defaults work as-is; edit the
-port variables if `8000`, `5432` or `6379` are already taken on your machine
+Then add a secret for signing access tokens. The API will not start without it:
+
+```sh
+echo "JWT_SECRET=$(openssl rand -hex 32)" >> .env
+```
+
+`.env` is git-ignored and holds all configuration. The other defaults work as-is;
+edit the port variables if `8000`, `5432` or `6379` are already taken on your machine
 (see [Port conflicts](#port-conflicts)).
 
 ### 2. Start the stack
@@ -270,6 +276,12 @@ Postgres and Redis both declare healthchecks; `api` has
 | `POST` | `/rooms/private` | Create a private room; returns its access code           |
 | `POST` | `/rooms/{room_id}/join` | Join a room; private rooms need the access code   |
 | `DELETE` | `/rooms/{room_id}` | Delete a room; needs a confirmation code             |
+| `POST` | `/auth/signup`   | Create an email and password account; returns tokens     |
+| `POST` | `/auth/signin`   | Sign in; returns tokens. Rate limited per email          |
+| `POST` | `/auth/refresh`  | Exchange a refresh token for a new pair                  |
+| `POST` | `/auth/signout`  | Revoke a refresh token                                   |
+| `GET`  | `/users/me`      | My profile (needs an access token)                       |
+| `PATCH` | `/users/me`     | Set display name and preset avatar (needs an access token) |
 | `GET`  | `/docs`          | Swagger UI                                               |
 | `GET`  | `/redoc`         | ReDoc                                                    |
 | `GET`  | `/openapi.json`  | OpenAPI 3.1 schema                                       |
@@ -284,6 +296,29 @@ does not, with the failing one marked `"error"`:
 It opens no transactions and writes nothing, so it is safe to poll from an
 orchestrator or uptime monitor.
 
+### Authentication
+
+Sign up and sign in return an `access_token` (a JWT, 15 minutes) and a
+`refresh_token` (30 days). Send the access token as
+`Authorization: Bearer <access_token>`. When it expires, post the refresh token
+to `/auth/refresh` for a new pair.
+
+Clients must store both tokens securely (the Keychain on iOS) and **never run two
+refreshes at once**: each refresh token works once, and presenting a used one
+signs the account out everywhere.
+
+| Threat | Protection |
+| ------ | ---------- |
+| Password guessing | 10 sign-in attempts per email per 15 minutes, then 429 |
+| Leaked database | Argon2id password hashes; only SHA-256 of refresh tokens is stored |
+| Stolen token | Short-lived access tokens; single-use refresh tokens with reuse detection |
+| Injection and malformed input | Pydantic validation and parameterised SQLAlchemy queries |
+
+Known gaps: emails are not verified, there is no password reset, sign up is not
+rate limited, anyone can use up an email's sign-in attempts to block it for 15
+minutes, and signing out leaves the access token valid until it expires. Sign up
+also reveals whether an email has an account.
+
 ### Key dependencies
 
 | Package             | Version   | Role                                    |
@@ -297,6 +332,8 @@ orchestrator or uptime monitor.
 | `pydantic`          | 2.13.4    | Schemas and validation                  |
 | `pydantic-settings` | 2.15.0    | Env-driven configuration                |
 | `email-validator`   | 2.x       | Email checking for Pydantic schemas     |
+| `argon2-cffi`       | 25.1.0    | Password hashing                        |
+| `pyjwt`             | 2.15.1    | Access tokens                           |
 | `ruff`              | 0.16.3    | Lint + format (dev group)               |
 | `pytest`            | 9.1.1     | Test runner (dev group)                 |
 | `pytest-asyncio`    | 1.4.0     | `async def` tests, `asyncio_mode = auto` (dev group) |
@@ -337,16 +374,21 @@ Python 3.13 on `python:3.13-slim`. Exact pins live in `uv.lock`.
     ├── main.py             # FastAPI app, OpenAPI wiring, lifespan cleanup
     ├── api/
     │   ├── router.py       # aggregate router — mount new routers here
+    │   ├── deps.py         # shared dependencies, including the signed-in user
     │   └── routes/
+    │       ├── auth.py     # sign up, sign in, refresh, sign out
+    │       ├── user.py     # my profile
     │       ├── health.py   # GET /health
     │       └── room.py     # create, join, delete rooms
     ├── core/
     │   ├── config.py       # Settings, loaded from env / .env
     │   ├── openapi.py      # API description, tags, servers, Swagger UI options
     │   ├── redis.py        # connection pool + get_redis dependency
+    │   ├── security.py     # password hashing, access and refresh tokens
+    │   ├── rate_limit.py   # attempt counting in Redis
     │   └── tokens.py       # room access codes
-    ├── models/             # room.py (rooms table), user.py (users table)
-    ├── schemas/            # room.py: request / response bodies; auth.py: empty so far
+    ├── models/             # one file per table: rooms, users, refresh_tokens
+    ├── schemas/            # request / response bodies: auth, user, room
     └── db/
         ├── base.py         # DeclarativeBase — ORM models subclass this
         └── session.py      # async engine + get_session dependency
@@ -394,6 +436,9 @@ variable.
 | `DATABASE_URL`, `REDIS_URL`                    | localhost URLs       | Compose overrides these for the `api` service to use the internal hostnames |
 | `DB_ECHO`                                      | false                | Log every SQL statement                  |
 | `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`              | 5, 10                | SQLAlchemy connection pool sizing        |
+| `JWT_SECRET`                                   | none (required)      | Signs access tokens; 32+ characters. Changing it expires all access tokens |
+| `ACCESS_TOKEN_TTL_MINUTES`, `REFRESH_TOKEN_TTL_DAYS` | 15, 30         | Token lifetimes                          |
+| `SIGNIN_MAX_ATTEMPTS`, `SIGNIN_WINDOW_SECONDS` | 10, 900              | Sign-in rate limit per email             |
 | `DOCS_ENABLED`, `DOCS_URL`, `REDOC_URL`, `OPENAPI_URL` | true, `/docs`, `/redoc`, `/openapi.json` | `DOCS_ENABLED=false` makes all three 404 |
 
 ---
@@ -470,7 +515,8 @@ effect within about a day.
 
 ### One-time setup
 
-> Already done for `projects-42`: you only need this for a new project. Postgres is
+> Already done for `projects-42`, except the `jwt-secret` secret and its access
+> binding. Otherwise you only need this for a new project. Postgres is
 > hosted on Neon (version 17) and Redis on Upstash, both in Singapore. Their URLs
 > are in Secret Manager, in this form (Neon's direct host, not the pooled one):
 > `postgresql+asyncpg://USER:PASSWORD@HOST/DB?ssl=require` and
@@ -503,7 +549,8 @@ gcloud iam service-accounts create github-builder --project=$P
 # Secrets (paste your real URLs; never commit them)
 read -rs DB_URL && printf '%s' "$DB_URL" | gcloud secrets create database-url --data-file=- --project=$P
 read -rs REDIS && printf '%s' "$REDIS" | gcloud secrets create redis-url --data-file=- --project=$P
-for s in database-url redis-url; do
+openssl rand -hex 32 | tr -d '\n' | gcloud secrets create jwt-secret --data-file=- --project=$P
+for s in database-url redis-url jwt-secret; do
   gcloud secrets add-iam-policy-binding $s --project=$P \
     --member=serviceAccount:$API --role=roles/secretmanager.secretAccessor
 done
@@ -547,7 +594,8 @@ gh label create "ready for release" --description "Deploy when this RELEASE: pul
 After the first release:
 
 ```sh
-# Only if the API should be public. It has no auth yet, so anyone could call it.
+# Only if the API should be public. The room routes need no sign-in yet, so anyone
+# could create or delete rooms.
 gcloud run services add-iam-policy-binding musicroom-api --project=projects-42 \
   --region=asia-southeast1 --member=allUsers --role=roles/run.invoker
 ```
@@ -556,8 +604,10 @@ gcloud run services add-iam-policy-binding musicroom-api --project=projects-42 \
 
 ## Not built yet
 
-- **Auth.** There is a `users` table, but no sign-up or sign-in routes, sessions,
-  JWT or social login. Deleting a room relies on a confirmation code as a stand-in.
+- **The rest of auth.** Email verification, password reset, social login and
+  account linking.
+- **Room ownership.** The room routes need no sign-in, and deleting a room relies
+  on a confirmation code as a stand-in. For a public room that code is its id.
 - **Most domain endpoints.** The services in `REQUIREMENT.md` (track vote,
   control delegation, playlist editor) do not exist.
 - **Real-time transport.** No WebSocket layer yet.

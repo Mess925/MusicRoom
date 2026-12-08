@@ -10,17 +10,17 @@ flowchart LR
     end
 
     subgraph server["Python server (FastAPI)"]
-        rest-api["<b>REST API: rooms</b><br/>POST /rooms/public<br/>POST /rooms/private -> access code<br/>POST /rooms/{id}/join<br/>DELETE /rooms/{id} (confirm code)<br/>GET /health (Postgres + Redis)"]
+        rest-api["<b>REST API</b><br/>POST /auth/signup, signin,<br/>refresh, signout<br/>GET, PATCH /users/me<br/>POST /rooms/public<br/>POST /rooms/private -> access code<br/>POST /rooms/{id}/join<br/>DELETE /rooms/{id} (confirm code)<br/>GET /health (Postgres + Redis)"]
         websocket["<b>WebSocket</b><br/>One channel per room"]
-        planned-api["<b>More API</b><br/>Auth, users, room members<br/>Add / remove tracks, votes<br/>Playback state"]
+        planned-api["<b>More API</b><br/>Room members, friends<br/>Add / remove tracks, votes<br/>Playback state"]
         queue-logic["<b>Queue logic</b><br/>Order by votes, then time added<br/>Playing track stays fixed"]
     end
 
-    postgres[("<b>PostgreSQL 17 (Alembic)</b><br/>rooms: id, name, visibility,<br/>access_code, created_at<br/>users: id, email, hashed_password,<br/>display_name, avatar, created_at<br/>Planned: room_members,<br/>tracks, room_tracks, votes<br/>(one vote per user per track)")]
-    redis["<b>Redis</b><br/>Connection pool, health check PING<br/>Planned: pub/sub so every<br/>worker sees room events"]
+    postgres[("<b>PostgreSQL 17 (Alembic)</b><br/>rooms: id, name, visibility,<br/>access_code, created_at<br/>users: id, email, hashed_password,<br/>display_name, avatar, created_at<br/>refresh_tokens: id, user_id,<br/>token_hash, expires_at, used_at,<br/>created_at<br/>Planned: room_members,<br/>tracks, room_tracks, votes<br/>(one vote per user per track)")]
+    redis["<b>Redis</b><br/>Connection pool, health check PING<br/>Sign in rate limiting<br/>Planned: pub/sub so every<br/>worker sees room events"]
     music-provider["<b>Music provider</b><br/>Track catalog<br/>Audio streaming"]
 
-    ios-app -->|"REST: rooms (more planned)"| server
+    ios-app -->|"REST: auth, profile, rooms (more planned)"| server
     server -.->|"WebSocket: live queue"| ios-app
     ios-app <-.->|"Search and audio"| music-provider
     server -.->|"Verify track ID"| music-provider

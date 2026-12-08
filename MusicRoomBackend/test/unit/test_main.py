@@ -1,10 +1,12 @@
 """app.main: wiring, metadata, docs endpoints, the OpenAPI schema and GET /."""
 
+import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
 from app.core import openapi
 from app.core.config import settings
+from app.main import lifespan
 
 
 def test_app_metadata_comes_from_settings(app: FastAPI) -> None:
@@ -15,7 +17,7 @@ def test_app_metadata_comes_from_settings(app: FastAPI) -> None:
 
 async def test_every_route_is_mounted(client: AsyncClient) -> None:
     """Reachability, not introspection — included routers resolve lazily."""
-    for path in ("/", "/health"):
+    for path in ("/", "/health", "/users/me"):
         assert (await client.get(path)).status_code != 404, path
 
 
@@ -59,6 +61,16 @@ async def test_docs_endpoints_are_served(client: AsyncClient) -> None:
         response = await client.get(url)
         assert response.status_code == 200, url
         assert "text/html" in response.headers["content-type"]
+
+
+async def test_startup_fails_without_a_jwt_secret(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "jwt_secret", None)
+
+    with pytest.raises(RuntimeError, match="JWT_SECRET"):
+        async with lifespan(app):
+            pass
 
 
 async def test_unknown_path_is_404(client: AsyncClient) -> None:

@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import Field, PostgresDsn, RedisDsn
+from pydantic import Field, PostgresDsn, RedisDsn, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -33,6 +33,14 @@ class Settings(BaseSettings):
     db_max_overflow: int = Field(default=10)
 
     redis_url: RedisDsn = Field(default="redis://redis:6379/0")
+
+    # Signs access tokens. No default, so no deployment can run on a public one.
+    # The API refuses to start without it; migrations do not need it.
+    jwt_secret: SecretStr | None = Field(default=None, min_length=32)
+    access_token_ttl_minutes: int = Field(default=15)
+    refresh_token_ttl_days: int = Field(default=30)
+    signin_max_attempts: int = Field(default=10)
+    signin_window_seconds: int = Field(default=900)
 
 
 @lru_cache
