@@ -6,6 +6,7 @@ Claude Code loads every `.md` file in this folder automatically. A file whose fr
 
 | File | Covers |
 |---|---|
+| `architecture.md` | Staying inside the architecture in `docs/architecture.excalidraw`, and keeping that diagram current |
 | `backend-layers.md` | How SQLAlchemy models and Pydantic schemas are kept apart |
 | `backend-database.md` | Models, migrations, and Alembic |
 | `backend-tooling.md` | uv, ruff, running tests, pre-commit, CI |
