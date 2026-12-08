@@ -1,6 +1,6 @@
 # Architecture: stay inside the diagram, and keep the diagram current
 
-The architecture is drawn in `docs/architecture.excalidraw`. It is the source of truth for which parts exist and who talks to whom. Read it before any change that adds a part, a connection, a route, or a table.
+The architecture is drawn in `docs/architecture.md`. It is the source of truth for which parts exist and who talks to whom. Read it before any change that adds a part, a connection, a route, or a table.
 
 ## The architecture in short
 
@@ -21,19 +21,17 @@ The architecture is drawn in `docs/architecture.excalidraw`. It is the source of
    *Why:* the architecture changes only when someone decides it should; an agent finishing a task shouldn't change it on the side.
 
 2. **Update the diagram in the same change** whenever you:
-   - add, remove, or rename an API route or WebSocket message (update `rest-api-text`, `planned-api-text`, or `websocket-text`);
-   - add, remove, or rename a table (update `postgres-text`);
-   - build something that was planned (switch its box and arrows from `"strokeStyle": "dashed"` to `"solid"`, and remove "(planned)" or "Planned:" from its text);
+   - add, remove, or rename an API route or WebSocket message (update the `rest-api`, `planned-api`, or `websocket` node);
+   - add, remove, or rename a table (update the `postgres` node);
+   - build something that was planned (remove its node from the `planned` class, change its arrows from `-.->` to `-->`, and remove "(planned)" or "Planned:" from its text);
    - make an architecture change the user approved under rule 1.
 
    *Why:* a diagram that's out of date is worse than none, because people trust it.
 
 3. **Keep the drawing's conventions:**
-   - Solid outline means it exists in the code; dashed means planned.
-   - Every element has a readable `id` (`rest-api`, `postgres`, `arrow-server-redis`). A box's text is `<box id>-text`, and both share the `groupIds` entry `<box id>-group`.
-   - In a text element, change `text` and `originalText` together. Add 20 to `height` for each line you add, and make the box at least `14 + 20 × lines + 14` tall.
-   - Arrows are not attached to boxes. If you move or resize a box, move its arrows (`x`, `y`, `points`) as well.
-   - The file must stay valid JSON, and all `id`s must be unique.
+   - The diagram is one Mermaid `flowchart` block, so GitHub can preview it.
+   - Solid means it exists in the code; dashed means planned (the `planned` class for nodes, `-.->` for arrows).
+   - Every node and subgraph has a readable, unique `id` (`rest-api`, `postgres`, `redis`).
 
-4. **Check the drawing after editing it.** Open the file on excalidraw.com (menu → Open), or ask the user to, and make sure no text runs past its box.
-   *Why:* the JSON can be valid while the picture is broken.
+4. **Check the drawing after editing it.** Preview `docs/architecture.md` on GitHub or in a Mermaid viewer, or ask the user to, and make sure it renders.
+   *Why:* one syntax error stops the whole diagram from showing.
