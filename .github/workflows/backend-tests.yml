@@ -10,9 +10,18 @@ on:
     paths:
       - "MusicRoomBackend/**"
       - ".github/workflows/backend-tests.yml"
+  # Called by nightly-release.yml to test dev before it is merged to main.
+  workflow_call:
+    inputs:
+      ref:
+        description: Branch or commit to test.
+        type: string
+        required: true
 
 concurrency:
-  group: backend-tests-${{ github.ref }}
+  # github.workflow is the caller's name when called, so a nightly run never
+  # cancels a push or pull-request run (or the other way round).
+  group: backend-tests-${{ github.workflow }}-${{ inputs.ref || github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -24,6 +33,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.13"
@@ -37,6 +48,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.13"
@@ -76,6 +89,8 @@ jobs:
       REDIS_URL: redis://localhost:6379/0
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.13"
