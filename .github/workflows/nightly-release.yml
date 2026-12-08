@@ -10,6 +10,11 @@ on:
   schedule:
     - cron: "0 0 * * *" # 00:00 UTC = 08:00 Singapore time
   workflow_dispatch:
+    inputs:
+      force:
+        description: Build and test even if main is already at the latest dev commit.
+        type: boolean
+        default: false
 
 concurrency:
   group: nightly-release
@@ -20,28 +25,41 @@ permissions:
 
 jobs:
   # Pin the dev commit once, so every job tests and merges the same one even if dev
-  # moves during the run.
+  # moves during the run. If main is already at that commit there is nothing to
+  # release, so every other job is skipped (unless a manual run sets force).
   resolve:
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.dev.outputs.sha }}
+      run: ${{ steps.dev.outputs.run }}
     steps:
       - id: dev
         env:
           GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force || false }}
         run: |
+          set -euo pipefail
           sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/dev" --jq .sha)"
+          main="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "Testing dev at $sha" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$sha" = "$main" ] && [ "$FORCE" != "true" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "main is already at dev ($sha). Nothing new, so nothing to build." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "Testing dev at $sha (main is at $main)" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   backend:
     needs: resolve
+    if: ${{ needs.resolve.outputs.run == 'true' }}
     uses: ./.github/workflows/backend-tests.yml
     with:
       ref: ${{ needs.resolve.outputs.sha }}
 
   ios:
     needs: resolve
+    if: ${{ needs.resolve.outputs.run == 'true' }}
     runs-on: macos-26
     timeout-minutes: 45
     defaults:
@@ -60,13 +78,30 @@ jobs:
       - name: Build and run unit tests on a simulator
         run: |
           set -euo pipefail
-          udid="$(xcrun simctl list devices available -j | jq -r '
-            [.devices | to_entries[] | select(.key | test("iOS")) | .value[]
-             | select(.name | startswith("iPhone"))][0].udid')"
-          if [ -z "$udid" ] || [ "$udid" = "null" ]; then
+          # Pick an iPhone on the newest iOS runtime. Runners also have older
+          # runtimes, which are below the app's deployment target (iOS 26.5).
+          # Runtime keys look like com.apple.CoreSimulator.SimRuntime.iOS-26-5.
+          sim="$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          best = None
+          for runtime, devices in json.load(sys.stdin)["devices"].items():
+              m = re.search(r"SimRuntime\.iOS-([0-9-]+)$", runtime)
+              if not m:
+                  continue
+              version = tuple(int(p) for p in m.group(1).split("-"))
+              for d in devices:
+                  if d["name"].startswith("iPhone") and (best is None or version > best[0]):
+                      best = (version, d)
+          if best:
+              version, d = best
+              print(d["udid"], d["name"], "(iOS " + ".".join(map(str, version)) + ")")
+          ')"
+          if [ -z "$sim" ]; then
             echo "::error::No iPhone simulator is available on this runner."
             exit 1
           fi
+          udid="${sim%% *}"
+          echo "Testing on ${sim#* }"
           xcodebuild test \
             -project MusicRoom.xcodeproj \
             -scheme MusicRoom \
