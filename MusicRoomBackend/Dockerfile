@@ -24,13 +24,16 @@ EXPOSE 8000
 
 
 FROM base AS development
-COPY tests ./tests
+COPY test ./test
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--reload-dir", "/app/src"]
 
 
 FROM base AS production
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-install-project --no-dev
+# Migrations run from this image before each release.
+COPY alembic.ini ./
+COPY alembic ./alembic
 RUN useradd --create-home --uid 1000 app && chown -R app:app /app
 USER app
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

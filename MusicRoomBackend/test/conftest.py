@@ -25,7 +25,7 @@ from httpx import ASGITransport, AsyncClient
 from app.core.redis import get_redis
 from app.db.session import get_session
 from app.main import app as fastapi_app
-from tests.fakes import FakeRedis, FakeSession
+from test.fakes import FakeRedis, FakeSession
 
 Override = Callable[..., None]
 

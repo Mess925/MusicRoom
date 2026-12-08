@@ -104,6 +104,10 @@ without Docker, configuration reference, and troubleshooting.
 Open `MusicRoom/MusicRoom.xcodeproj` in Xcode. Configure the backend base URL to
 point to your running backend instance (`http://localhost:8000` by default).
 
+No Mac? Pushes to `dev` are built by GitHub Actions and shipped to TestFlight. See
+[`MusicRoom/TESTFLIGHT.md`](MusicRoom/TESTFLIGHT.md) for how it works and the
+one-time setup.
+
 ## Status
 
 - [x] Backend scaffolding — FastAPI, Postgres, Redis, Docker Compose, healthcheck, OpenAPI reference
