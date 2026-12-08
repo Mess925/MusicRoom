@@ -23,3 +23,6 @@ paths:
 4. **Warnings are errors** (`filterwarnings = ["error"]`). Fix the cause instead of silencing the warning, unless it comes from a third-party package. In that case, filter it narrowly and add a comment.
 
 5. **Never skip hooks** (`--no-verify`). If a pre-commit or pre-push hook fails, fix the problem.
+
+6. **Build and push images with `make image-build` and `make image-push`,** from `MusicRoomBackend/`. Tags are `YYYYMMDD-NN` and come from `VERSION`; don't edit it or tag images by hand.
+   *Why:* every image gets a unique, dated tag, and `VERSION` says which one was built last.

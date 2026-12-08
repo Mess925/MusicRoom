@@ -4,12 +4,11 @@ FastAPI backend for the Music Room platform. PostgreSQL for persistence, Redis
 for caching/real-time state, [uv](https://docs.astral.sh/uv/) for dependencies,
 Docker Compose for the dev environment.
 
-> **Status: scaffolding.** The runtime is wired end to end and the API reference
-> is live, but there is **no domain logic, no ORM models and no migrations yet**.
-> The only endpoints are a service banner and a health check. See
-> [What's included](#whats-included) for the exact inventory and
-> [Not built yet](#not-built-yet) for what's deliberately missing. The test
-> harness is wired up — see [Testing](#testing).
+> **Status: early.** Rooms can be created, joined and deleted. Auth, tracks,
+> votes and real-time updates are not built yet. See
+> [What's included](#whats-included) for the inventory,
+> [Not built yet](#not-built-yet) for what's missing and
+> [Deploying](#deploying) for how the image is shipped.
 
 ---
 
@@ -17,10 +16,11 @@ Docker Compose for the dev environment.
 
 | Tool           | Version              | Notes                                        |
 | -------------- | -------------------- | -------------------------------------------- |
-| Docker Engine  | 24+ with Compose v2  | The only hard requirement                     |
-| `uv`           | 0.9+                 | Optional — only to change deps or run on host |
+| Docker Engine  | 24+ with Compose v2  | Runs the dev stack and builds images          |
+| `uv`           | 0.9+                 | Migrations, changing deps, running on host    |
+| `gcloud`, `make` | any recent         | Only for [deploying](#deploying)              |
 
-You do **not** need Python installed locally. Everything runs in containers.
+The API, Postgres and Redis all run in containers.
 
 ---
 
@@ -47,6 +47,12 @@ Compose waits for the Postgres and Redis healthchecks to pass before starting
 the API, so there is no start-order race.
 
 Add `-d` to run detached: `docker compose up --build -d`.
+
+Then create the tables (the room routes need them):
+
+```sh
+uv run alembic upgrade head
+```
 
 ### 3. Check it came up
 
@@ -260,6 +266,10 @@ Postgres and Redis both declare healthchecks; `api` has
 | ------ | ---------------- | -------------------------------------------------------- |
 | `GET`  | `/`              | Service banner: name, version, environment, doc links    |
 | `GET`  | `/health`        | Pings Postgres (`SELECT 1`) and Redis (`PING`)           |
+| `POST` | `/rooms/public`  | Create a public room                                     |
+| `POST` | `/rooms/private` | Create a private room; returns its access code           |
+| `POST` | `/rooms/{room_id}/join` | Join a room; private rooms need the access code   |
+| `DELETE` | `/rooms/{room_id}` | Delete a room; needs a confirmation code             |
 | `GET`  | `/docs`          | Swagger UI                                               |
 | `GET`  | `/redoc`         | ReDoc                                                    |
 | `GET`  | `/openapi.json`  | OpenAPI 3.1 schema                                       |
@@ -282,7 +292,7 @@ orchestrator or uptime monitor.
 | `uvicorn[standard]` | 0.52.4    | ASGI server                             |
 | `sqlalchemy[asyncio]` | 2.0.52  | ORM — async engine and sessions         |
 | `asyncpg`           | 0.31.0    | Async PostgreSQL driver                 |
-| `alembic`           | 1.19.1    | Migrations — installed, not initialized |
+| `alembic`           | 1.19.1    | Database migrations                     |
 | `redis`             | 8.1.0     | Async Redis client                      |
 | `pydantic`          | 2.13.4    | Schemas and validation                  |
 | `pydantic-settings` | 2.15.0    | Env-driven configuration                |
@@ -300,6 +310,11 @@ Python 3.13 on `python:3.13-slim`. Exact pins live in `uv.lock`.
 .
 ├── docker-compose.yaml     # api + postgres + redis, healthchecks, volumes
 ├── Dockerfile              # multi-stage: base → development / production
+├── Makefile                # image-build / image-push to Artifact Registry
+├── VERSION                 # tag of the last image built (YYYYMMDD-NN)
+├── cleanup-policy.json     # Artifact Registry: keep the 5 newest images
+├── alembic.ini             # migration config
+├── alembic/versions/       # one file per migration
 ├── pyproject.toml          # dependencies (uv)
 ├── uv.lock                 # resolved versions — committed, used with --frozen
 ├── .env.example            # every configurable value, with defaults
@@ -322,11 +337,15 @@ Python 3.13 on `python:3.13-slim`. Exact pins live in `uv.lock`.
     ├── api/
     │   ├── router.py       # aggregate router — mount new routers here
     │   └── routes/
-    │       └── health.py   # GET /health
+    │       ├── health.py   # GET /health
+    │       └── room.py     # create, join, delete rooms
     ├── core/
     │   ├── config.py       # Settings, loaded from env / .env
     │   ├── openapi.py      # API description, tags, servers, Swagger UI options
-    │   └── redis.py        # connection pool + get_redis dependency
+    │   ├── redis.py        # connection pool + get_redis dependency
+    │   └── tokens.py       # room access codes
+    ├── models/room.py      # rooms table
+    ├── schemas/room.py     # request / response bodies
     └── db/
         ├── base.py         # DeclarativeBase — ORM models subclass this
         └── session.py      # async engine + get_session dependency
@@ -376,32 +395,78 @@ variable.
 | `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`              | 5, 10                | SQLAlchemy connection pool sizing        |
 | `DOCS_ENABLED`, `DOCS_URL`, `REDOC_URL`, `OPENAPI_URL` | true, `/docs`, `/redoc`, `/openapi.json` | `DOCS_ENABLED=false` makes all three 404 |
 
-### Production image
+---
 
-The Dockerfile is multi-stage; Compose uses `target: development`. Building
-`--target production` instead gives you no dev dependencies, no `--reload`, and
-a non-root `app` user:
+## Deploying
+
+The image is built on your machine, pushed to Google Artifact Registry (GAR) and
+run on Cloud Run. Everything is in the GCP project `projects-42`, region
+`asia-southeast1`. Run these commands from `MusicRoomBackend/`.
+
+### One-time setup
 
 ```sh
-docker build --target production -t musicroom-api:prod .
+gcloud services enable artifactregistry.googleapis.com run.googleapis.com --project=projects-42
+gcloud artifacts repositories create musicroom --repository-format=docker \
+  --location=asia-southeast1 --project=projects-42   # skip if it already exists
+gcloud auth configure-docker asia-southeast1-docker.pkg.dev   # once per machine
+gcloud artifacts repositories set-cleanup-policies musicroom --project=projects-42 \
+  --location=asia-southeast1 --policy=cleanup-policy.json --no-dry-run
 ```
+
+### Build and push
+
+```sh
+make image-build   # production target, linux/amd64; writes the new tag to VERSION
+make image-push    # pushes the tag in VERSION
+```
+
+The image is
+`asia-southeast1-docker.pkg.dev/projects-42/musicroom/musicroom-api:<tag>`. The
+production target has no dev dependencies, no `--reload`, and runs as a non-root
+`app` user.
+
+Tags are `YYYYMMDD-NN` (for example `20261208-01`): `NN` goes up with each build
+on the same day and restarts at `01` the next day. A failed build leaves
+`VERSION` unchanged. Commit `VERSION` after pushing, so the next person does not
+reuse a tag.
+
+### Deploy to Cloud Run
+
+> This command has not been tried yet. The app needs a hosted Postgres and Redis.
+
+```sh
+gcloud run deploy musicroom-api \
+  --image asia-southeast1-docker.pkg.dev/projects-42/musicroom/musicroom-api:$(cat VERSION) \
+  --region asia-southeast1 --project projects-42 --port 8000
+```
+
+- `--port 8000` is needed because the app listens on 8000, not Cloud Run's
+  default 8080.
+- Set `DATABASE_URL`, `REDIS_URL` and `ENVIRONMENT` on the service. Keep the two
+  URLs in Secret Manager, never in the repo.
+- Cloud Run services are private by default. `--allow-unauthenticated` lets the
+  iOS app reach it, but the API has no auth yet, so anyone could call it.
+- The production image has no `alembic/`, so apply migrations from your machine
+  with `DATABASE_URL` set to the hosted database: `uv run alembic upgrade head`.
+
+### Old images
+
+`cleanup-policy.json` keeps the 5 newest images and deletes the rest. Cleanup
+runs in the background and takes effect within about a day. Only images that
+still exist can be redeployed.
 
 ---
 
 ## Not built yet
 
-Deliberately absent — this is the scaffold, not the application:
-
-- **ORM models.** `db/base.py` holds an empty `Base`; no tables are defined and
-  nothing creates a schema.
-- **Migrations.** Alembic is installed but not initialized (no `alembic.ini`, no
-  `versions/`). Run `alembic init` when the first model lands.
-- **Auth.** No users, sessions, JWT, or social login.
-- **Domain endpoints.** None of the services in `REQUIREMENT.md` (track vote,
-  control delegation, playlist editor) exist.
-- **CI.** No pipeline — the suite exists (`./test.sh`) but nothing runs it on
-  push.
+- **Auth.** No users, sessions, JWT, or social login. Deleting a room relies on a
+  confirmation code as a stand-in.
+- **Most domain endpoints.** The services in `REQUIREMENT.md` (track vote,
+  control delegation, playlist editor) do not exist.
 - **Real-time transport.** No WebSocket layer yet.
+- **Automated deployment.** CI runs lint and tests, but images are built, pushed
+  and deployed by hand.
 
 ## Troubleshooting
 

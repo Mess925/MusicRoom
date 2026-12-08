@@ -24,4 +24,6 @@ uv run alembic upgrade head   # apply migrations
 ./test.sh                     # unit tests (no services needed)
 ./test.sh --all               # unit + integration (needs the stack)
 uv run ruff check . && uv run ruff format --check .
+make image-build              # production image, tagged YYYYMMDD-NN
+make image-push               # push it to Artifact Registry
 ```
