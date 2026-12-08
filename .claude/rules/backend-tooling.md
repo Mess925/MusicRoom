@@ -18,10 +18,8 @@ paths:
    - `./test.sh`: unit tests only. No Postgres or Redis needed.
    - `./test.sh --integration` / `--all`: these need the docker compose stack running.
 
-4. **Unit tests never touch real services.** Swap in `FakeSession` / `FakeRedis` from `tests/fakes.py` through FastAPI dependency overrides. A test that needs real Postgres or Redis goes in `tests/integration/` and carries `@pytest.mark.integration`.
+   Where tests go and how to write them is in `backend-testing.md`.
 
-5. **Warnings are errors** (`filterwarnings = ["error"]`). Fix the cause instead of silencing the warning, unless it comes from a third-party package. In that case, filter it narrowly and add a comment.
+4. **Warnings are errors** (`filterwarnings = ["error"]`). Fix the cause instead of silencing the warning, unless it comes from a third-party package. In that case, filter it narrowly and add a comment.
 
-6. **Every new endpoint gets unit tests** for its success path and each error response it documents (404, 403, 422, ...).
-
-7. **Never skip hooks** (`--no-verify`). If a pre-commit or pre-push hook fails, fix the problem.
+5. **Never skip hooks** (`--no-verify`). If a pre-commit or pre-push hook fails, fix the problem.

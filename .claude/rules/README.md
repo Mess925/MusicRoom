@@ -8,6 +8,7 @@ Claude Code loads every `.md` file in this folder automatically. A file whose fr
 |---|---|
 | `backend-layers.md` | How SQLAlchemy models and Pydantic schemas are kept apart |
 | `backend-database.md` | Models, migrations, and Alembic |
-| `backend-tooling.md` | uv, ruff, tests, pre-commit, CI |
+| `backend-tooling.md` | uv, ruff, running tests, pre-commit, CI |
+| `backend-testing.md` | Test layout (`test/unit/`, `test/it/` mirroring `src/app/`), fixtures, what to test |
 
 To add a rule, put it in the file for its topic, or start a new file and list it here. Write each rule as an instruction and give its reason in one line, so later readers can tell whether it still applies.

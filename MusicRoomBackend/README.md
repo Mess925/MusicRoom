@@ -176,8 +176,12 @@ starting a throwaway one when it is not. Force either with `--host` / `--docker`
 
 | Kind            | Needs Postgres/Redis? | How                                                                       |
 | --------------- | --------------------- | ------------------------------------------------------------------------- |
-| **unit**        | No                    | `get_session` / `get_redis` are replaced with the fakes in `tests/fakes.py` via `app.dependency_overrides` |
-| **integration** | Yes                   | Marked `@pytest.mark.integration`; talk to the real engine and Redis pool  |
+| **unit**        | No                    | In `test/unit/`. `get_session` / `get_redis` are replaced with the fakes in `test/fakes.py` via `app.dependency_overrides` |
+| **integration** | Yes                   | In `test/it/`. Marked `@pytest.mark.integration`; talk to the real engine and Redis pool  |
+
+Both trees mirror `src/app/`: tests for `src/app/<path>/<module>.py` go in
+`test/unit/<path>/test_<module>.py` (or `test/it/...`). Every directory gets
+an `__init__.py`.
 
 Integration tests are **deselected by default** (`-m "not integration"`), so the
 default run needs nothing running and finishes in well under a second.
@@ -200,7 +204,7 @@ async def test_rooms_are_listed(client):
 To exercise a failure path, swap in a failing fake before the request:
 
 ```python
-from tests.fakes import FakeRedis
+from test.fakes import FakeRedis
 
 async def test_degrades_without_cache(client, override):
     override(redis=FakeRedis(fail=True))
@@ -208,7 +212,7 @@ async def test_degrades_without_cache(client, override):
     assert (await client.get("/health")).status_code == 503
 ```
 
-Fixtures live in `tests/conftest.py`:
+Fixtures live in `test/conftest.py`:
 
 | Fixture      | What it gives you                                                        |
 | ------------ | ------------------------------------------------------------------------ |
@@ -219,7 +223,7 @@ Fixtures live in `tests/conftest.py`:
 | `redis`      | The healthy `FakeRedis` behind `client` — inspect `.pings` / `.store`      |
 | `override`   | `override(session=..., redis=...)` to install different fakes             |
 
-`tests/conftest.py` pins `APP_NAME`, `API_VERSION`, `ENVIRONMENT`, `DEBUG` and
+`test/conftest.py` pins `APP_NAME`, `API_VERSION`, `ENVIRONMENT`, `DEBUG` and
 `DOCS_ENABLED` in the environment **before** importing `app`, because
 `Settings` is built and cached at import time — so results do not depend on your
 local `.env`. `DATABASE_URL` and `REDIS_URL` are left alone: unit tests never
@@ -232,7 +236,7 @@ uses them, so per-test loops would hand later tests connections from a closed
 loop.
 
 As the fakes only implement what the routes currently call, extend
-`tests/fakes.py` as routes start committing, flushing or querying models — a
+`test/fakes.py` as routes start committing, flushing or querying models — a
 fake that lags behind the real client is worse than no fake at all.
 
 ---
@@ -301,14 +305,18 @@ Python 3.13 on `python:3.13-slim`. Exact pins live in `uv.lock`.
 ├── .env.example            # every configurable value, with defaults
 ├── REQUIREMENT.md          # the project spec this backend implements
 ├── test.sh                 # test runner — host or container, unit or integration
-├── tests/
+├── test/
 │   ├── conftest.py         # env pinning, fake-backed client, override helper
 │   ├── fakes.py            # FakeSession / FakeRedis stand-ins
-│   ├── test_app.py         # wiring: routes mounted, OpenAPI schema, docs pages
-│   ├── test_config.py      # Settings defaults, DSN parsing, caching
-│   ├── test_health.py      # GET /health, healthy and degraded
-│   ├── test_root.py        # GET /
-│   └── integration/        # marked `integration` — real Postgres + Redis
+│   ├── unit/               # fakes only — mirrors src/app/ (test_<module>.py)
+│   │   ├── test_main.py    #   app wiring, OpenAPI schema, docs pages, GET /
+│   │   ├── api/routes/     #   test_health.py, test_room.py
+│   │   └── core/           #   test_config.py
+│   └── it/                 # marked `integration` — real Postgres + Redis, mirrors src/app/
+│       ├── conftest.py     #   closes the real engine / Redis pool at session end
+│       ├── api/routes/     #   test_health.py, test_room.py
+│       ├── core/           #   test_redis.py
+│       └── db/             #   test_session.py
 └── src/app/
     ├── main.py             # FastAPI app, OpenAPI wiring, lifespan cleanup
     ├── api/
