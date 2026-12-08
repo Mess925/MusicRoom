@@ -12,6 +12,8 @@ from app.db.session import engine
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+    if settings.jwt_secret is None:
+        raise RuntimeError("JWT_SECRET is not set. See MusicRoomBackend/README.md.")
     yield
     await engine.dispose()
     await pool.aclose()

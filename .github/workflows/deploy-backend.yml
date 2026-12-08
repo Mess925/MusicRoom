@@ -122,7 +122,7 @@ jobs:
             --image "$IMAGE" \
             --port 8000 \
             --service-account "$RUNTIME_SERVICE_ACCOUNT" \
-            --set-secrets DATABASE_URL=database-url:latest,REDIS_URL=redis-url:latest \
+            --set-secrets DATABASE_URL=database-url:latest,REDIS_URL=redis-url:latest,JWT_SECRET=jwt-secret:latest \
             --update-env-vars ENVIRONMENT=production \
             --update-labels "commit-sha=$COMMIT"
           # After a rollback, traffic stays pinned to the old revision until moved back.

@@ -7,14 +7,17 @@ alongside the routes — a fake that lags behind the real client is worse than n
 fake at all.
 """
 
-from typing import Any
+from typing import Any, Self
+
+from sqlalchemy.sql import operators
 
 
 class FakeSession:
     """Stands in for ``AsyncSession`` with an in-memory identity map.
 
     Supports the slice the routes touch: ``execute`` (health check), and
-    ``add`` / ``commit`` / ``get`` / ``delete`` (room create, join, delete).
+    ``add`` / ``flush`` / ``commit`` / ``get`` / ``delete``, and ``scalar`` /
+    ``scalars`` for a ``select`` of one model filtered by ``column == value``.
     ``commit`` moves added objects into the store keyed by ``(class name, id)``,
     so a create followed by a ``get`` in the same test round-trips; ``delete``
     drops the object from the store. Set ``fail=True`` to make every operation
@@ -41,12 +44,30 @@ class FakeSession:
     def add(self, obj: Any) -> None:
         self.added.append(obj)
 
-    async def commit(self) -> None:
+    async def flush(self) -> None:
         self._guard()
         for obj in self.added:
             self._store[(type(obj).__name__, getattr(obj, "id", None))] = obj
         self.added.clear()
+
+    async def commit(self) -> None:
+        await self.flush()
         self.commits += 1
+
+    async def scalars(self, statement: Any, *args: Any, **kwargs: Any) -> list[Any]:
+        self._guard()
+        model = statement.column_descriptions[0]["entity"].__name__
+        where = statement.whereclause
+        filters = list(getattr(where, "clauses", [where]))
+        assert all(f.operator is operators.eq for f in filters), "FakeSession: equality only"
+        return [
+            obj
+            for (name, _), obj in self._store.items()
+            if name == model and all(getattr(obj, f.left.key) == f.right.value for f in filters)
+        ]
+
+    async def scalar(self, statement: Any, *args: Any, **kwargs: Any) -> Any:
+        return next(iter(await self.scalars(statement)), None)
 
     async def delete(self, obj: Any) -> None:
         self._guard()
@@ -89,5 +110,45 @@ class FakeRedis:
         self.store[key] = value
         return True
 
+    async def delete(self, key: str) -> int:
+        if self.fail:
+            raise ConnectionError("redis unreachable")
+        return int(self.store.pop(key, None) is not None)
+
+    def pipeline(self, **kwargs: Any) -> "FakePipeline":
+        return FakePipeline(self)
+
     async def aclose(self) -> None:
         return None
+
+
+class FakePipeline:
+    """The ``SET NX`` + ``INCR`` transaction used for rate limiting."""
+
+    def __init__(self, redis: FakeRedis) -> None:
+        self.redis = redis
+        self.commands: list[tuple[str, str]] = []
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        return None
+
+    def set(self, key: str, value: Any, **kwargs: Any) -> None:
+        self.commands.append(("set_nx", key))
+
+    def incr(self, key: str) -> None:
+        self.commands.append(("incr", key))
+
+    async def execute(self) -> list[Any]:
+        if self.redis.fail:
+            raise ConnectionError("redis unreachable")
+        results: list[Any] = []
+        for command, key in self.commands:
+            if command == "set_nx":
+                results.append(self.redis.store.setdefault(key, "0") == "0")
+            else:
+                self.redis.store[key] = str(int(self.redis.store.get(key, "0")) + 1)
+                results.append(int(self.redis.store[key]))
+        return results

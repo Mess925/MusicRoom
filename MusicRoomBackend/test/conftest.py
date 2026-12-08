@@ -15,6 +15,7 @@ TEST_ENV = {
     "ENVIRONMENT": "test",
     "DEBUG": "false",
     "DOCS_ENABLED": "true",
+    "JWT_SECRET": "test-only-secret-not-used-anywhere-else",
 }
 os.environ.update(TEST_ENV)
 
