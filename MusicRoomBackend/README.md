@@ -404,41 +404,60 @@ GCP project `projects-42`, region `asia-southeast1`.
 
 ### Releasing
 
-The nightly release only syncs `dev` into `main`; it does not deploy. You deploy
-by merging a **release pull request** into `main`.
+Releasing takes two steps: build an image on the way into `dev`, then deploy it
+from `main`.
+
+**1. Build.** Label your pull request into `dev` with `Build & Push Image`. When
+it merges, `.github/workflows/build-image.yml` tests the commit, pushes the image
+and records its commit in an `image-<tag>` git tag.
+
+**2. Deploy.** The image's commit has to be on `main`. The nightly release brings
+it there; to do it sooner, run `make sync-main`. Then:
 
 ```sh
 make prepare-release TITLE="Add room search"
 ```
 
-1. The command opens a pull request titled `RELEASE: Add room search`, holding one
-   empty commit. Its description is the changelog: everything on `main` since the
-   last release. Your branch and uncommitted files are not touched. Add
-   `DRY_RUN=1` to preview it without creating anything.
+1. The command opens a pull request into `main` titled `RELEASE: Add room search`,
+   holding one empty commit. Its description names the image and lists what is new
+   in it since the last release. Your branch and uncommitted files are not
+   touched. Add `DRY_RUN=1` to preview it without creating anything.
 2. Review the changelog, add the label `ready for release`, and merge **with a
    merge commit**. The label must be on it before you merge.
-3. `.github/workflows/deploy-backend.yml` tests `main`, builds and pushes the
-   image, runs `alembic upgrade head` (Cloud Run job `musicroom-migrate`),
-   deploys `musicroom-api`, and tags the commit `backend-<image tag>`.
+3. `.github/workflows/deploy-backend.yml` takes the latest image, runs
+   `alembic upgrade head` from it (Cloud Run job `musicroom-migrate`), deploys
+   `musicroom-api`, and tags the commit `backend-<image tag>`.
 4. It also brings `main` back into `dev`, so the nightly can keep fast-forwarding.
 
-If `main` has moved since the pull request was opened (for example after a
-nightly), run `make prepare-release` again to refresh the changelog before you
-merge. A merge deploys whatever is on `main` at that moment.
-
-A release ships what is on `main`. For changes still only on `dev`, wait for the
-nightly or run it first.
+The deploy stops if the latest image's commit is not on `main` yet. If a newer
+image is built while the pull request is open, run `make prepare-release` again
+to refresh the changelog before you merge: the merge deploys the latest image.
 
 If a deploy fails, fix the cause and re-run it, or go to Actions →
 **Deploy backend** → Run workflow on `main`. To roll back, send traffic to an
 earlier revision in the Cloud Run console. Migrations are not rolled back.
 
+### Getting `dev` into `main` by hand
+
+```sh
+make sync-main     # shows the commits, asks, then fast-forwards main to dev
+```
+
+Use this, not a pull request from `dev` into `main`: a merge, squash or rebase
+there gives `main` commits that `dev` lacks, and the nightly then fails. If that
+has already happened, `make sync-main` repairs it by merging `main` back into
+`dev`. It runs no tests, unlike the nightly release.
+
 ### Images
+
+CI builds the images. To build or push one yourself, for testing:
 
 ```sh
 make image-build   # production target, linux/amd64
 make image-push    # push the image just built
 ```
+
+Images pushed by hand have no `image-*` git tag, so they are never deployed.
 
 The image is
 `asia-southeast1-docker.pkg.dev/projects-42/musicroom/musicroom-api:<tag>`. Tags
@@ -459,6 +478,7 @@ P=projects-42
 R=asia-southeast1
 API=musicroom-api@$P.iam.gserviceaccount.com
 DEPLOYER=github-deployer@$P.iam.gserviceaccount.com
+BUILDER=github-builder@$P.iam.gserviceaccount.com
 
 gcloud services enable artifactregistry.googleapis.com run.googleapis.com \
   secretmanager.googleapis.com iamcredentials.googleapis.com sts.googleapis.com --project=$P
@@ -469,9 +489,10 @@ gcloud artifacts repositories set-cleanup-policies musicroom --project=$P --loca
   --policy=cleanup-policy.json --no-dry-run
 gcloud auth configure-docker $R-docker.pkg.dev
 
-# Service accounts: one the app runs as, one GitHub deploys with
+# Service accounts: one the app runs as, one GitHub builds with, one it deploys with
 gcloud iam service-accounts create musicroom-api --project=$P
 gcloud iam service-accounts create github-deployer --project=$P
+gcloud iam service-accounts create github-builder --project=$P
 
 # Secrets (paste your real URLs; never commit them)
 read -rs DB_URL && printf '%s' "$DB_URL" | gcloud secrets create database-url --data-file=- --project=$P
@@ -481,30 +502,39 @@ for s in database-url redis-url; do
     --member=serviceAccount:$API --role=roles/secretmanager.secretAccessor
 done
 
+# The builder may only push images
+gcloud artifacts repositories add-iam-policy-binding musicroom --location=$R --project=$P \
+  --member=serviceAccount:$BUILDER --role=roles/artifactregistry.writer
+
 # What the deployer may do
 gcloud projects add-iam-policy-binding $P --condition=None \
   --member=serviceAccount:$DEPLOYER --role=roles/run.developer
 gcloud artifacts repositories add-iam-policy-binding musicroom --location=$R --project=$P \
-  --member=serviceAccount:$DEPLOYER --role=roles/artifactregistry.writer
+  --member=serviceAccount:$DEPLOYER --role=roles/artifactregistry.reader
 gcloud iam service-accounts add-iam-policy-binding $API --project=$P \
   --member=serviceAccount:$DEPLOYER --role=roles/iam.serviceAccountUser
 
-# Let GitHub sign in without a key file, only from this repository's main branch
+# Let GitHub sign in without a key file, only from this repository's main and dev
 gcloud iam workload-identity-pools create github --location=global --project=$P
 gcloud iam workload-identity-pools providers create-oidc musicroom --project=$P \
   --location=global --workload-identity-pool=github \
   --issuer-uri=https://token.actions.githubusercontent.com \
   --attribute-mapping=google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref \
-  --attribute-condition="assertion.repository=='Mess925/MusicRoom' && assertion.ref=='refs/heads/main'"
+  --attribute-condition="assertion.repository=='Mess925/MusicRoom' && assertion.ref in ['refs/heads/main','refs/heads/dev']"
 NUMBER=$(gcloud projects describe $P --format='value(projectNumber)')
+# dev may act only as the builder, main only as the deployer
+POOL=principalSet://iam.googleapis.com/projects/$NUMBER/locations/global/workloadIdentityPools/github
+gcloud iam service-accounts add-iam-policy-binding $BUILDER --project=$P \
+  --role=roles/iam.workloadIdentityUser --member="$POOL/attribute.ref/refs/heads/dev"
 gcloud iam service-accounts add-iam-policy-binding $DEPLOYER --project=$P \
-  --role=roles/iam.workloadIdentityUser \
-  --member="principalSet://iam.googleapis.com/projects/$NUMBER/locations/global/workloadIdentityPools/github/attribute.repository/Mess925/MusicRoom"
+  --role=roles/iam.workloadIdentityUser --member="$POOL/attribute.ref/refs/heads/main"
 
 # GitHub side
 gh variable set GCP_WORKLOAD_IDENTITY_PROVIDER \
   --body "projects/$NUMBER/locations/global/workloadIdentityPools/github/providers/musicroom"
 gh variable set GCP_DEPLOY_SERVICE_ACCOUNT --body "$DEPLOYER"
+gh variable set GCP_BUILD_SERVICE_ACCOUNT --body "$BUILDER"
+gh label create "Build & Push Image" --description "Build an image when this merges into dev"
 gh label create "ready for release" --description "Deploy when this RELEASE: pull request merges"
 ```
 

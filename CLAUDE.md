@@ -26,5 +26,6 @@ uv run alembic upgrade head   # apply migrations
 uv run ruff check . && uv run ruff format --check .
 make image-build              # production image, next YYYYMMDD-NN tag (needs gcloud)
 make image-push               # push it to Artifact Registry
+make sync-main                # fast-forward main to dev by hand
 make prepare-release TITLE="..."  # open the release pull request (deploys when merged)
 ```

@@ -30,14 +30,27 @@ def run(*command: str, stdin: str = "") -> str:
     return result.stdout.strip()
 
 
+def tags_matching(pattern: str, *options: str) -> list[str]:
+    return run("git", "tag", "--list", pattern, "--sort=-version:refname", *options).split()
+
+
+def latest_image() -> str:
+    """The "image-*" tag the deploy will pick up. It has to be on main already."""
+    images = tags_matching("image-*")
+    if not images:
+        sys.exit('No image yet: merge a pull request labelled "Build & Push Image" into dev.')
+    if images[0] not in tags_matching("image-*", "--merged", "origin/main"):
+        sys.exit(f"The latest image ({images[0]}) is not on main yet. Run `make sync-main` first.")
+    return images[0]
+
+
 def build_changelog() -> str:
-    """What origin/main has that the last release (a backend-* tag) did not."""
-    tags = run(
-        *("git", "tag", "--list", "backend-*", "--merged", "origin/main"),
-        "--sort=-version:refname",
-    ).split()
+    """What the latest image has that the last release (a backend-* tag) did not."""
+    image = latest_image()
+    end = f"{image}^{{commit}}"
+    tags = tags_matching("backend-*", "--merged", end)
     since = f"Changes since `{tags[0]}`" if tags else "First release: everything"
-    commit_range = f"{tags[0]}..origin/main" if tags else "origin/main"
+    commit_range = f"{tags[0]}..{end}" if tags else end
 
     new_commits = set(run("git", "rev-list", commit_range).split())
     merged = json.loads(
@@ -60,8 +73,9 @@ def build_changelog() -> str:
 
     changelog = (ROOT / ".github/release-pr-template.md").read_text().strip()
     for name, value in {
+        "IMAGE": image.removeprefix("image-"),
         "SINCE": since,
-        "SHA": run("git", "rev-parse", "--short", "origin/main"),
+        "SHA": run("git", "rev-parse", "--short", end),
         "PULL_REQUESTS": "\n".join(pull_requests) or "_None._",
         # GitHub rejects descriptions over 65536 characters.
         "COMMITS": commits[:50000] or "_None._",

@@ -14,7 +14,11 @@ IMAGE := $(REPOSITORY_PATH)/$(IMAGE_NAME)
 # Carries the tag from image-build to image-push. Git ignores it.
 TAG_FILE := .image-tag
 
-.PHONY: image-build image-push prepare-release
+.PHONY: image-build image-push prepare-release sync-main
+
+# Fast-forward main to dev by hand, the same way the nightly release does.
+sync-main:
+	@bash scripts/sync_main.sh
 
 # Open (or refresh) the release pull request. TITLE and DRY_RUN reach the script
 # through the environment. See README.md, "Releasing".

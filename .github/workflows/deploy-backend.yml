@@ -1,7 +1,7 @@
 name: Deploy backend
 
-# Tests main, builds the backend image, pushes it to Artifact Registry, migrates the
-# database and deploys to Cloud Run. It runs when a pull request into main is merged
+# Migrates the database and deploys the latest image (built by build-image.yml) to Cloud
+# Run. Nothing is built here. It runs when a pull request into main is merged
 # that has a title starting "RELEASE:" and the label "ready for release".
 # `make prepare-release` opens that pull request.
 # "Run workflow" on main deploys it again, for example after a failure.
@@ -58,15 +58,9 @@ jobs:
             echo "Not a release, so nothing to deploy." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-  test:
+  deploy:
     needs: plan
     if: ${{ needs.plan.outputs.release == 'true' }}
-    uses: ./.github/workflows/backend-tests.yml
-    with:
-      ref: ${{ github.sha }}
-
-  deploy:
-    needs: [plan, test]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # One deployment at a time, and never cancel one halfway through.
@@ -80,6 +74,28 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Pick the latest image
+        run: |
+          set -euo pipefail
+          latest="$(git tag --list 'image-*' --sort=-version:refname | sed -n 1p)"
+          if [ -z "$latest" ]; then
+            echo "::error::No image has been built yet. Merge a pull request labelled 'Build & Push Image' into dev."
+            exit 1
+          fi
+          commit="$(git rev-parse "$latest^{commit}")"
+          if ! git merge-base --is-ancestor "$commit" "$GITHUB_SHA"; then
+            echo "::error::The latest image ($latest) is not on main yet. Run 'make sync-main', then re-run this."
+            exit 1
+          fi
+          tag="${latest#image-}"
+          {
+            echo "TAG=$tag"
+            echo "COMMIT=$commit"
+            echo "IMAGE=$REGION-docker.pkg.dev/$PROJECT_ID/musicroom/musicroom-api:$tag"
+          } >> "$GITHUB_ENV"
 
       - uses: google-github-actions/auth@v3
         with:
@@ -87,16 +103,6 @@ jobs:
           service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
 
       - uses: google-github-actions/setup-gcloud@v3
-
-      - name: Build and push the image
-        working-directory: MusicRoomBackend
-        run: |
-          set -euo pipefail
-          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
-          make image-build image-push
-          tag="$(cat .image-tag)"
-          echo "TAG=$tag" >> "$GITHUB_ENV"
-          echo "IMAGE=$REGION-docker.pkg.dev/$PROJECT_ID/musicroom/musicroom-api:$tag" >> "$GITHUB_ENV"
 
       - name: Migrate the database
         run: |
@@ -118,17 +124,18 @@ jobs:
             --service-account "$RUNTIME_SERVICE_ACCOUNT" \
             --set-secrets DATABASE_URL=database-url:latest,REDIS_URL=redis-url:latest \
             --update-env-vars ENVIRONMENT=production \
-            --update-labels "commit-sha=$GITHUB_SHA"
+            --update-labels "commit-sha=$COMMIT"
           # After a rollback, traffic stays pinned to the old revision until moved back.
           gcloud run services update-traffic "$SERVICE" \
             --project "$PROJECT_ID" --region "$REGION" --quiet --to-latest
-          echo "Deployed $IMAGE (commit $GITHUB_SHA)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Deployed $IMAGE (commit $COMMIT)" >> "$GITHUB_STEP_SUMMARY"
 
-      # The next changelog starts from this tag.
+      # The next changelog starts from this tag. Redeploying an image keeps the old one.
       - name: Tag the release
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/git/refs" \
-            -f ref="refs/tags/backend-$TAG" -f sha="$GITHUB_SHA" --silent
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/backend-$TAG" --silent 2>/dev/null ||
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/backend-$TAG" -f sha="$COMMIT" --silent
 
   # Merging the release pull request gives main commits that dev doesn't have, which
   # would stop the nightly fast-forward. Bring them into dev, even if the deploy fails.
