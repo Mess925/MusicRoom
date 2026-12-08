@@ -8,15 +8,6 @@ from httpx import AsyncClient
 from app.core.security import create_access_token
 
 
-@pytest.fixture
-async def auth(client: AsyncClient) -> dict[str, str]:
-    """Headers for a freshly signed-up user."""
-    response = await client.post(
-        "/auth/signup", json={"email": "ada@example.com", "password": "correct horse"}
-    )
-    return {"Authorization": f"Bearer {response.json()['access_token']}"}
-
-
 async def test_get_me_never_exposes_the_password(client: AsyncClient, auth: dict) -> None:
     response = await client.get("/users/me", headers=auth)
 

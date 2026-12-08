@@ -5,31 +5,25 @@
   freshly generated access code.
 * ``POST /rooms/{room_id}/join`` — join a room. Public rooms need only the id;
   private rooms also require the matching access code.
-* ``DELETE /rooms/{room_id}`` — delete a room. Requires a ``confirmation_code``
-  in the body: the access code for a private room, the room id for a public one.
+* ``DELETE /rooms/{room_id}`` — delete a room. Only its owner may.
+
+Creating and deleting need a signed-in user, who becomes the room's owner.
 """
 
 import secrets
 import uuid
-from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import CurrentUser, SessionDep
 from app.core.tokens import generate_access_code
-from app.db.session import get_session
 from app.models.room import Room, RoomVisibility
-from app.schemas.room import (
-    RoomCreate,
-    RoomCreated,
-    RoomDeleteRequest,
-    RoomDetail,
-    RoomJoinRequest,
-)
+from app.schemas.room import RoomCreate, RoomCreated, RoomDetail, RoomJoinRequest
 
 router = APIRouter(prefix="/rooms", tags=["rooms"])
 
-SessionDep = Annotated[AsyncSession, Depends(get_session)]
+_UNAUTHORIZED = {status.HTTP_401_UNAUTHORIZED: {"description": "Missing or invalid access token."}}
 
 
 async def _persist(session: AsyncSession, room: Room) -> Room:
@@ -44,11 +38,19 @@ async def _persist(session: AsyncSession, room: Room) -> Room:
     response_model=RoomCreated,
     summary="Create a public room",
     description="Anyone can join a public room with just the returned `id`.",
+    responses=_UNAUTHORIZED,
 )
-async def create_public_room(payload: RoomCreate, session: SessionDep) -> RoomCreated:
+async def create_public_room(
+    payload: RoomCreate, user: CurrentUser, session: SessionDep
+) -> RoomCreated:
     room = await _persist(
         session,
-        Room(id=uuid.uuid4(), name=payload.name, visibility=RoomVisibility.PUBLIC.value),
+        Room(
+            id=uuid.uuid4(),
+            owner_id=user.id,
+            name=payload.name,
+            visibility=RoomVisibility.PUBLIC.value,
+        ),
     )
     return RoomCreated(id=room.id, visibility=room.visibility, access_code=None)
 
@@ -62,12 +64,16 @@ async def create_public_room(payload: RoomCreate, session: SessionDep) -> RoomCr
         "The access code is generated here and returned **once**. Joining a "
         "private room needs both the `id` and this `access_code`."
     ),
+    responses=_UNAUTHORIZED,
 )
-async def create_private_room(payload: RoomCreate, session: SessionDep) -> RoomCreated:
+async def create_private_room(
+    payload: RoomCreate, user: CurrentUser, session: SessionDep
+) -> RoomCreated:
     room = await _persist(
         session,
         Room(
             id=uuid.uuid4(),
+            owner_id=user.id,
             name=payload.name,
             visibility=RoomVisibility.PRIVATE.value,
             access_code=generate_access_code(),
@@ -93,7 +99,7 @@ async def join_room(
     room_id: uuid.UUID,
     session: SessionDep,
     payload: RoomJoinRequest | None = None,
-) -> Room:
+) -> RoomDetail:
     room = await session.get(Room, room_id)
     if room is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="room not found")
@@ -103,45 +109,27 @@ async def join_room(
         if not secrets.compare_digest(supplied, room.access_code or ""):
             raise HTTPException(status.HTTP_403_FORBIDDEN, detail="invalid or missing access code")
 
-    return room
-
-
-def _confirmation_code(room: Room) -> str:
-    """The value a caller must echo back to delete ``room``.
-
-    Private rooms use their access code; public rooms use their id. Only the
-    owner is expected to have it — a stand-in for auth, which does not exist yet.
-    """
-    if room.visibility == RoomVisibility.PRIVATE:
-        return room.access_code or ""
-    return str(room.id)
+    return RoomDetail.model_validate(room)
 
 
 @router.delete(
     "/{room_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete a room",
-    description=(
-        "Permanently deletes the room. The body must carry a `confirmation_code` "
-        "matching the room's access code (private) or its id (public) — a wrong "
-        "or missing code is a 403. Only the owner is expected to hold that value."
-    ),
+    description="Permanently deletes the room. Only the user who created it may do this.",
     responses={
-        status.HTTP_403_FORBIDDEN: {"description": "Wrong or missing confirmation code."},
+        **_UNAUTHORIZED,
+        status.HTTP_403_FORBIDDEN: {"description": "You do not own this room."},
         status.HTTP_404_NOT_FOUND: {"description": "No room with that id."},
     },
 )
-async def delete_room(
-    room_id: uuid.UUID,
-    payload: RoomDeleteRequest,
-    session: SessionDep,
-) -> None:
+async def delete_room(room_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> None:
     room = await session.get(Room, room_id)
     if room is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="room not found")
 
-    if not secrets.compare_digest(payload.confirmation_code, _confirmation_code(room)):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="invalid confirmation code")
+    if room.owner_id != user.id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="only the owner can delete this room")
 
     await session.delete(room)
     await session.commit()

@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime
 from enum import Enum
 
-from sqlalchemy import CheckConstraint, DateTime, String, Uuid, func
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -24,9 +24,15 @@ class Room(Base):
     __tablename__ = "rooms"
     __table_args__ = (
         CheckConstraint("visibility IN ('public', 'private')", name="ck_rooms_visibility"),
+        Index("ix_rooms_owner_id", "owner_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(), primary_key=True, default=uuid.uuid4)
+    # Who created the room, and the only one who may delete it. ``None`` for
+    # rooms made before owners existed.
+    owner_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE", name="fk_rooms_owner_id"), default=None
+    )
     name: Mapped[str | None] = mapped_column(String(120), default=None)
     # Stored as its string value ("public" / "private"). The enum is enforced at
     # the API boundary by the Pydantic schemas.
