@@ -60,6 +60,21 @@ struct UserProfile {
 final class Session {
     var email: String?
     var profile: UserProfile?
+    var tokens: TokenPair?          // the server's "logged in" passes
+
+    // Create a new account. On success, we're signed in.
+    func signUp(email: String, password: String) async throws {
+        let credentials = Credentials(email: email, password: password)
+        tokens = try await APIClient.post("auth/signup", body: credentials)
+        self.email = email
+    }
+
+    // Sign in to an existing account.
+    func signIn(email: String, password: String) async throws {
+        let credentials = Credentials(email: email, password: password)
+        tokens = try await APIClient.post("auth/signin", body: credentials)
+        self.email = email
+    }
 }
 
 struct AvatarView: View {
