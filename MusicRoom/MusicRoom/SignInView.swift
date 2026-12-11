@@ -13,11 +13,33 @@ struct SignInView: View {
     @Binding var appState: AppState
     @State private var email = ""
     @State private var password = ""
+    @State private var isLoading = false
+    @State private var errorMessage: String?
     @Environment(Session.self) private var session
 
     private var trimmedEmail: String { email.trimmingCharacters(in: .whitespaces) }
     private var canSubmit: Bool { !trimmedEmail.isEmpty && !password.isEmpty }
 
+    private func signIn() async {
+        isLoading = true
+        errorMessage = nil
+        
+        do {
+            try await session.signIn(email: trimmedEmail, password: password)
+            appState = AppState.home
+        }
+        catch APIError.server(status: 401) {
+            errorMessage = "Wrong email or password."
+        }
+        catch APIError.server(status: 429) {
+            errorMessage =  "Too many tries. Please wait a minute and try again."
+        }
+        catch {
+            errorMessage = "Could not reach the Server. Please try again Later."
+        }
+        isLoading = false
+    }
+    
     var body: some View {
         ZStack {
                 CustomColors.background
@@ -74,29 +96,32 @@ struct SignInView: View {
                                         .underline(true, pattern: .dash, color: CustomColors.accentPrimary)
                                 }
                             }
+                            if let errorMessage{
+                                Text(errorMessage)
+                                    .font(.footnote)
+                                    .foregroundStyle(.red)
+                            }
                         }
                         
                         Button {
-                            // Stub — later: POST /auth/signin, and only move on
-                            // to .home once the server accepts the password.
-                            session.email = trimmedEmail
-                            // Deferred to the next run loop tick — setting appState
-                            // directly here tears down WelcomeView's NavigationStack
-                            // (which this view is currently pushed onto) mid-tap,
-                            // which crashes.
-                            DispatchQueue.main.async {
-                                appState = .home
-                            }
+                            Task { await signIn() }
                         } label: {
-                            Text("Sign In")
-                                .fontWeight(.medium)
-                                .frame(maxWidth: .infinity)
+                            Group{
+                                if isLoading {
+                                    ProgressView()
+                                        .tint(.white)
+                                }else{
+                                    Text("Sign In")
+                                        .fontWeight(.medium)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
                                 .padding()
                                 .background(CustomColors.accentPrimary.opacity(canSubmit ? 1 : 0.4))
                                 .foregroundStyle(.white)
                                 .clipShape(RoundedRectangle(cornerRadius: 12))
                         }
-                        .disabled(!canSubmit)
+                        .disabled(!canSubmit || isLoading)
                         
                         HStack(spacing: 4) {
                             Text("Don't have an account?")

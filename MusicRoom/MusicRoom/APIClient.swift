@@ -30,7 +30,8 @@ struct APIClient {
     // Send `body` as JSON to `path` with POST, and read the reply as `Reply`.
     static func post<Reply: Decodable>(_ path: String, body: some Encodable) async throws -> Reply {
         // 1. Build the request
-        var request = URLRequest(url: baseURL.appending(path: path))
+        let url = baseURL.appending(path: path)
+        var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(body)
