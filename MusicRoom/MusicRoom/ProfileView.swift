@@ -13,22 +13,39 @@ struct ProfileView: View {
     @Environment(Session.self) private var session
     
     var body: some View {
-        VStack{
-            Text("HELLO")
-            Text("HI")
-                .background(Color.yellow, in: Capsule())
-            Button("Sign Out", role: .destructive)
-            {
+        VStack (spacing: 16){
+            AvatarView(avatar: session.profile?.avatar, size: 112)
+            Text(session.profile?.displayName ?? "NO NAME")
+                .font(.system(size: 28, weight: .bold, design: .serif))
+                .foregroundStyle(CustomColors.textPrimary)
+            Text(session.email ?? "")
+                .font(.subheadline)
+                .foregroundStyle(CustomColors.textSecondary)
+            Spacer()
+            Button(role: .destructive){
                 Task { await session.signOut()
-                    appState = .welcome}
-                
+                    appState = .welcome
+                }
+            }label: {
+                Text("Sign Out")
+                    .fontWeight(.medium)
+                    .frame(maxWidth: .infinity)
+                    .padding()
+                    .foregroundStyle(.red)
             }
         }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 40)
+        .task { await session.loadMe() }
     }
 }
 
 
 #Preview {
-    ProfileView(appState: .constant(.home))
-        .environment(Session())
+    let session = Session()
+    session.email = "test@example.com"
+    session.profile = UserProfile(displayName: "Mess",
+                                  avatar: PresetAvatar.all(for: .male)[2])
+    return ProfileView(appState: .constant(.home))
+        .environment(session)
 }

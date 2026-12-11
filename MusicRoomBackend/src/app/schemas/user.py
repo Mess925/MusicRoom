@@ -6,7 +6,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 DisplayName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
-# The iOS app's built-in avatars. Photo uploads need file storage, which does not exist yet.
+# The iOS app's built-in avatars (the app has no photo uploads).
 PresetAvatarId = Annotated[str, StringConstraints(pattern=r"^(male|female)-[1-8]$")]
 
 

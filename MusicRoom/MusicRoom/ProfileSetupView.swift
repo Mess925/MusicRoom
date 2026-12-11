@@ -4,19 +4,17 @@
 //
 
 import Foundation
-import PhotosUI
 import SwiftUI
 
 /// Shown once, right after sign up: pick a display name and an avatar
-/// (an uploaded photo, or one of the preset avatars).
+/// (one of the preset avatars).
 struct ProfileSetupView: View {
     @Binding var appState: AppState
     @Environment(Session.self) private var session
 
     @State private var name = ""
     @State private var gender: AvatarGender = .female
-    @State private var avatar: Avatar?
-    @State private var photoItem: PhotosPickerItem?
+    @State private var avatar: PresetAvatar?
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespaces) }
     private var canContinue: Bool { !trimmedName.isEmpty && avatar != nil }
@@ -74,13 +72,6 @@ struct ProfileSetupView: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
-        .onChange(of: photoItem) {
-            Task {
-                if let data = try? await photoItem?.loadTransferable(type: Data.self) {
-                    avatar = .photo(data)
-                }
-            }
-        }
     }
 
     private var avatarHeader: some View {
@@ -89,19 +80,13 @@ struct ProfileSetupView: View {
                 .overlay {
                     Circle().stroke(CustomColors.accentPrimary, lineWidth: avatar == nil ? 0 : 3)
                 }
-
-            PhotosPicker(selection: $photoItem, matching: .images) {
-                Label("Upload a photo", systemImage: "photo.badge.plus")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(CustomColors.accentPrimary)
-            }
         }
         .frame(maxWidth: .infinity)
     }
 
     private var presetPicker: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Or choose an avatar")
+            Text("Choose an avatar")
                 .font(.footnote)
                 .foregroundStyle(CustomColors.textSecondary)
 
@@ -116,14 +101,13 @@ struct ProfileSetupView: View {
                 ForEach(PresetAvatar.all(for: gender)) { preset in
                     Button {
                         withAnimation(.spring(duration: 0.25)) {
-                            avatar = .preset(preset)
-                            photoItem = nil
+                            avatar = preset
                         }
                     } label: {
-                        AvatarView(avatar: .preset(preset), size: 64)
+                        AvatarView(avatar: preset, size: 64)
                             .overlay {
                                 Circle().stroke(CustomColors.accentPrimary,
-                                                lineWidth: avatar == .preset(preset) ? 3 : 0)
+                                                lineWidth: avatar == preset ? 3 : 0)
                             }
                     }
                     .buttonStyle(.plain)
@@ -134,9 +118,11 @@ struct ProfileSetupView: View {
 
     private func finish() {
         guard let avatar else { return }
-        // Later: send the name and avatar to the backend before moving on.
-        session.profile = UserProfile(displayName: trimmedName, avatar: avatar)
-        appState = .home
+        let newProflie = UserProfile(displayName: trimmedName, avatar: avatar)
+        Task {
+            try? await session.updateProfile(newProflie)
+            appState = .home
+        }
     }
 }
 
