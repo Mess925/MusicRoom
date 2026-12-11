@@ -28,8 +28,11 @@ enum APIError: Error {
 }
 
 struct APIClient {
-    // Where the server lives. Local server for now; the live one later.
+    #if DEBUG
     static let baseURL = URL(string: "http://localhost:8000")!
+    #else
+    static let baseURL = URL(string: "https://musicroom-api-660912391185.asia-southeast1.run.app")!
+    #endif
     
     @discardableResult
     static func send(_ path: String, body: some Encodable) async throws -> Data {
