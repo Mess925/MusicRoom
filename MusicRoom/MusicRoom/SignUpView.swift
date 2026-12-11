@@ -15,18 +15,21 @@ struct SignUpView: View {
     @State private var email = ""
     @State private var password = ""
     @State private var confirmPassword = ""
+    @State private var isLoading = false
+    @State private var errorMessage: String?
     @Environment(Session.self) private var session
 
     private var trimmedEmail: String { email.trimmingCharacters(in: .whitespaces) }
 
-    /// The first thing wrong with the form, or nil when it's ready to submit.
-    /// Only shown for fields the user has started typing in.
     private var problem: String? {
         if !trimmedEmail.isEmpty && !(trimmedEmail.contains("@") && trimmedEmail.contains(".")) {
             return "Enter a valid email address."
         }
         if !password.isEmpty && password.count < 8 {
             return "Password must be at least 8 characters."
+        }
+        if password.count > 128 {
+            return "Password must be at most 128 characters."
         }
         if !confirmPassword.isEmpty && confirmPassword != password {
             return "Passwords don't match."
@@ -37,7 +40,27 @@ struct SignUpView: View {
     private var canSubmit: Bool {
         problem == nil && !trimmedEmail.isEmpty && !password.isEmpty && !confirmPassword.isEmpty
     }
-
+    
+    private func signUp() async {
+        isLoading = true
+        errorMessage = nil
+        
+        do {
+            try await session.signUp(email: trimmedEmail, password: password)
+                appState = .profileSetup
+        }
+        catch APIError.server(status: 409) {
+            errorMessage = "An account with this e-mail already exists."
+        }
+        catch APIError.server(status: 422) {
+            errorMessage = "The server didn't accept that email or password."
+        }
+        catch {
+            errorMessage = "Could not reach the server. Please try again later."
+        }
+        isLoading = false
+    }
+    
     var body: some View {
         ZStack {
                 CustomColors.background
@@ -99,27 +122,33 @@ struct SignUpView: View {
                                     .foregroundStyle(.red)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
+                            if let errorMessage {
+                                Text(errorMessage)
+                                    .font(.footnote)
+                                    .foregroundStyle(.red)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
                         }
 
-                        Button {
-                            // Stub — later: POST /auth/signup, and only move on
-                            // once the server says the account was created.
-                            session.email = trimmedEmail
-                            // Deferred to the next run loop tick — same reason
-                            // as SignInView's Sign In button.
-                            DispatchQueue.main.async {
-                                appState = .profileSetup
-                            }
+                        Button { Task { await signUp()}
                         } label: {
-                            Text("Create Account")
-                                .fontWeight(.medium)
+                            Group {
+                                if isLoading {
+                                    ProgressView()
+                                        .tint(.white)
+                                }
+                                else {
+                                    Text("Create Account")
+                                        .fontWeight(.medium)
+                                }
+                            }
                                 .frame(maxWidth: .infinity)
                                 .padding()
                                 .background(CustomColors.accentPrimary.opacity(canSubmit ? 1 : 0.4))
                                 .foregroundStyle(.white)
                                 .clipShape(RoundedRectangle(cornerRadius: 12))
                         }
-                        .disabled(!canSubmit)
+                        .disabled(!canSubmit || isLoading)
                         
                         HStack(spacing: 4) {
                             Text("Already have an account?")
