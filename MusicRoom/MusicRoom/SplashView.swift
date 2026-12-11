@@ -20,6 +20,7 @@ struct LogoView: View {
 struct SplashView: View {
     @Binding var appState: AppState
     let alreadyInstalled: Bool
+    @Environment(Session.self) private var session
 
     @State private var rotationAngle: Double = 0
 
@@ -41,7 +42,13 @@ struct SplashView: View {
             }
 
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
-                appState = alreadyInstalled ? .welcome : .onboarding
+                if session.tokens != nil {
+                    appState = .home
+                } else if alreadyInstalled {
+                    appState = .welcome
+                } else {
+                    appState = .onboarding
+                }
             }
         }
     }

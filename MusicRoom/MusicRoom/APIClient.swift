@@ -12,11 +12,15 @@ struct Credentials: Encodable {
     let password: String
 }
 
-struct TokenPair: Decodable {
+struct TokenPair: Codable {
     let accessToken: String
     let refreshToken: String
     let tokenType: String
     let expiresIn: Int
+}
+
+struct RefreshRequest: Encodable {
+    let refreshToken: String
 }
 
 enum APIError: Error {
@@ -26,26 +30,28 @@ enum APIError: Error {
 struct APIClient {
     // Where the server lives. Local server for now; the live one later.
     static let baseURL = URL(string: "http://localhost:8000")!
-
-    // Send `body` as JSON to `path` with POST, and read the reply as `Reply`.
-    static func post<Reply: Decodable>(_ path: String, body: some Encodable) async throws -> Reply {
-        // 1. Build the request
+    
+    @discardableResult
+    static func send(_ path: String, body: some Encodable) async throws -> Data {
+        
         let url = baseURL.appending(path: path)
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(body)
-
-        // 2. Send it and wait for the reply
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        request.httpBody = try encoder.encode(body)
+        
         let (data, response) = try await URLSession.shared.data(for: request)
-
-        // 3. Did the server say OK?
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let status = (response as? HTTPURLResponse)? .statusCode ?? 0
         guard (200..<300).contains(status) else {
             throw APIError.server(status: status)
         }
-
-        // 4. Turn the reply JSON into a Swift struct
+        return data
+    }
+    static func post<Reply: Decodable>(_ path: String, body: some Encodable) async throws -> Reply {
+        let data = try await send(path,body: body)
+        
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try decoder.decode(Reply.self, from: data)

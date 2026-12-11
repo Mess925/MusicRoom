@@ -62,11 +62,17 @@ final class Session {
     var profile: UserProfile?
     var tokens: TokenPair?          // the server's "logged in" passes
 
+    init() {
+        if let data = Keychain.load("tokens") {
+            tokens = try? JSONDecoder().decode(TokenPair.self, from: data)
+        }
+    }
     // Create a new account. On success, we're signed in.
     func signUp(email: String, password: String) async throws {
         let credentials = Credentials(email: email, password: password)
         tokens = try await APIClient.post("auth/signup", body: credentials)
         self.email = email
+        saveTokens()
     }
 
     // Sign in to an existing account.
@@ -74,7 +80,29 @@ final class Session {
         let credentials = Credentials(email: email, password: password)
         tokens = try await APIClient.post("auth/signin", body: credentials)
         self.email = email
+        
+        saveTokens()
     }
+    
+    func signOut() async {
+        if let tokens {
+            let body = RefreshRequest(refreshToken: tokens.refreshToken)
+            _ = try? await APIClient.send("auth/signout", body: body)
+        }
+        tokens = nil
+        email = nil
+        profile = nil
+        Keychain.delete("tokens")
+    }
+
+    
+    private func saveTokens() {
+        guard let tokens else { return }
+        if let data = try? JSONEncoder().encode(tokens) {
+            Keychain.save(data, for: "tokens")
+        }
+    }
+    
 }
 
 struct AvatarView: View {

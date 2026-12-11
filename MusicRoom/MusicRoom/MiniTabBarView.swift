@@ -32,6 +32,7 @@ enum MusicTab: CaseIterable {
 }
 
 struct MiniTabBarView: View {
+    @Binding var appState:  AppState
     @State private var selectedTab: MusicTab = .vote
 
     var body: some View {
@@ -40,7 +41,7 @@ struct MiniTabBarView: View {
             case .vote: VoteView()
             case .control: ControlView()
             case .playlist: PlaylistView()
-            case .profile: ProfileView()
+            case .profile: ProfileView(appState: $appState)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -103,5 +104,6 @@ struct LiquidGlassTabBar: View {
 }
 
 #Preview {
-    MiniTabBarView()
+    MiniTabBarView(appState: .constant(.home))
+        .environment(Session())
 }
