@@ -19,8 +19,8 @@ enum AvatarGender: String, CaseIterable, Identifiable {
     }
 }
 
-/// A built-in avatar for people who don't upload a photo.
-/// `id` is what the backend will store later (e.g. "female-3").
+/// A built-in avatar. Users pick one of these; there are no photo uploads.
+/// `id` is what the backend stores (e.g. "female-3").
 struct PresetAvatar: Identifiable, Hashable {
     let id: String
     let emoji: String
@@ -44,14 +44,9 @@ struct PresetAvatar: Identifiable, Hashable {
     ]
 }
 
-enum Avatar: Equatable {
-    case photo(Data)
-    case preset(PresetAvatar)
-}
-
 struct UserProfile {
     var displayName: String
-    var avatar: Avatar
+    var avatar: PresetAvatar
 }
 
 /// Who is signed in. Lives in RootView and is shared through the environment.
@@ -61,7 +56,7 @@ final class Session {
     var email: String?
     var profile: UserProfile?
     var tokens: TokenPair?          // the server's "logged in" passes
-
+    
     init() {
         if let data = Keychain.load("tokens") {
             tokens = try? JSONDecoder().decode(TokenPair.self, from: data)
@@ -74,7 +69,7 @@ final class Session {
         self.email = email
         saveTokens()
     }
-
+    
     // Sign in to an existing account.
     func signIn(email: String, password: String) async throws {
         let credentials = Credentials(email: email, password: password)
@@ -89,12 +84,64 @@ final class Session {
             let body = RefreshRequest(refreshToken: tokens.refreshToken)
             _ = try? await APIClient.send("auth/signout", body: body)
         }
+        forget()
+    }
+    
+    func loadMe() async {
+        guard let me: UserDetails = try? await withToken({ token in
+            try await APIClient.get("users/me", token: token)
+        }) else { return }
+        email = me.email
+        
+        let presets = PresetAvatar.all(for: .male) + PresetAvatar.all(for: .female)
+        if let name = me.displayName{
+           let preset = presets.first(where: {$0.id == me.avatar}) ?? presets[0]
+            profile = UserProfile(displayName: name, avatar: preset)
+        }
+    }
+    
+    func updateProfile(_ newprofile: UserProfile) async throws {
+        guard tokens != nil else { return }
+
+        let body = ProfileUpdate(displayName: newprofile.displayName, avatar: newprofile.avatar.id)
+        _ = try await withToken { @MainActor token in
+            try await APIClient.send("users/me", method: "PATCH", token: token, body: body)
+        }
+        profile = newprofile
+    }
+    
+    private func withToken<T>(_ call: (String) async throws -> T) async throws -> T {
+        guard let tokens else { throw APIError.server(status: 401)}
+        do {
+            return try await call(tokens.accessToken)
+        }
+        catch APIError.server(status: 401) {
+            try await refresh()
+            guard let refersh = self.tokens else {
+                throw APIError.server(status: 401)
+            }
+            return try await call(refersh.accessToken)
+        }
+    }
+    
+    private func refresh() async throws {
+        guard let tokens else { throw APIError.server(status: 401) }
+        let body = RefreshRequest(refreshToken: tokens.refreshToken)
+        do {
+            self.tokens = try await APIClient.post("auth/refresh", body: body)
+        } catch APIError.server(status: 401) {
+            forget()
+            throw APIError.server(status: 401)
+        }
+        saveTokens()
+    }
+    
+    private func forget() {
         tokens = nil
         email = nil
         profile = nil
         Keychain.delete("tokens")
     }
-
     
     private func saveTokens() {
         guard let tokens else { return }
@@ -106,23 +153,16 @@ final class Session {
 }
 
 struct AvatarView: View {
-    let avatar: Avatar?
+    let avatar: PresetAvatar?
     var size: CGFloat = 96
-
+    
     var body: some View {
         ZStack {
-            switch avatar {
-            case .photo(let data):
-                if let image = UIImage(data: data) {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                }
-            case .preset(let preset):
-                preset.background
-                Text(preset.emoji)
+            if let avatar {
+                avatar.background
+                Text(avatar.emoji)
                     .font(.system(size: size * 0.55))
-            case nil:
+            } else {
                 CustomColors.backgroundSecondary
                 Image(systemName: "person.fill")
                     .font(.system(size: size * 0.4))

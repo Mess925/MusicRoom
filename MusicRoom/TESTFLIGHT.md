@@ -41,8 +41,8 @@ git push dev    ──►    1. check out code
 
 ### Day-to-day loop
 
-Write code on Windows, merge to `dev`, wait about 20–40 minutes, then open TestFlight
-and test on your phone.
+Write code on your device, merge to `dev`, wait about 20–40 minutes, then open TestFlight
+and test on your i-phone.
 
 ### Trade-offs without your own Mac
 

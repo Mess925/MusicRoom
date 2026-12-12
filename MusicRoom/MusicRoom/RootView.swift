@@ -29,5 +29,10 @@ struct RootView: View {
             }
         }
         .environment(session)
+        .onChange(of: session.tokens == nil) { _, signedOut in
+            if signedOut && (appState == .home || appState == .profileSetup) {
+                appState = .welcome
+            }
+        }
     }
 }

@@ -23,6 +23,17 @@ struct RefreshRequest: Encodable {
     let refreshToken: String
 }
 
+struct UserDetails: Decodable {
+    let email: String
+    let displayName: String?
+    let avatar: String?
+}
+
+struct ProfileUpdate: Encodable {
+    let displayName: String
+    let avatar: String
+}
+
 enum APIError: Error {
     case server(status: Int)   // the server said "no" (e.g. 401, 409)
 }
@@ -35,11 +46,14 @@ struct APIClient {
     #endif
     
     @discardableResult
-    static func send(_ path: String, body: some Encodable) async throws -> Data {
+    static func send(_ path: String, method: String = "POST", token: String? = nil ,body: some Encodable) async throws -> Data {
         
         let url = baseURL.appending(path: path)
         var request = URLRequest(url: url)
-        request.httpMethod = "POST"
+        request.httpMethod = method
+        if let token {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
@@ -52,9 +66,26 @@ struct APIClient {
         }
         return data
     }
+    
     static func post<Reply: Decodable>(_ path: String, body: some Encodable) async throws -> Reply {
         let data = try await send(path,body: body)
         
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(Reply.self, from: data)
+    }
+
+    static func get<Reply: Decodable>(_ path: String, token: String) async throws -> Reply {
+        let url = baseURL.appending(path: path)
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)? .statusCode ?? 0
+        guard(200..<300).contains(status) else {
+            throw APIError.server(status: status)
+        }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try decoder.decode(Reply.self, from: data)
