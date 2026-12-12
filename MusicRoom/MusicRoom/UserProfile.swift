@@ -84,31 +84,63 @@ final class Session {
             let body = RefreshRequest(refreshToken: tokens.refreshToken)
             _ = try? await APIClient.send("auth/signout", body: body)
         }
-        tokens = nil
-        email = nil
-        profile = nil
-        Keychain.delete("tokens")
+        forget()
     }
     
     func loadMe() async {
-        guard let tokens else {return}
-        guard let me: UserDetails = try? await APIClient.get("users/me", token: tokens.accessToken)
-                else { return }
+        guard let me: UserDetails = try? await withToken({ token in
+            try await APIClient.get("users/me", token: token)
+        }) else { return }
         email = me.email
         
         let presets = PresetAvatar.all(for: .male) + PresetAvatar.all(for: .female)
-        if let name = me.displayName,
-           let preset = presets.first(where: {$0.id == me.avatar}){
+        if let name = me.displayName{
+           let preset = presets.first(where: {$0.id == me.avatar}) ?? presets[0]
             profile = UserProfile(displayName: name, avatar: preset)
         }
     }
     
     func updateProfile(_ newprofile: UserProfile) async throws {
-        profile = newprofile
-        guard let tokens else {return}
-        
+        guard tokens != nil else { return }
+
         let body = ProfileUpdate(displayName: newprofile.displayName, avatar: newprofile.avatar.id)
-        try await APIClient.send("users/me", method: "PATCH", token: tokens.accessToken, body: body)
+        _ = try await withToken { @MainActor token in
+            try await APIClient.send("users/me", method: "PATCH", token: token, body: body)
+        }
+        profile = newprofile
+    }
+    
+    private func withToken<T>(_ call: (String) async throws -> T) async throws -> T {
+        guard let tokens else { throw APIError.server(status: 401)}
+        do {
+            return try await call(tokens.accessToken)
+        }
+        catch APIError.server(status: 401) {
+            try await refresh()
+            guard let refersh = self.tokens else {
+                throw APIError.server(status: 401)
+            }
+            return try await call(refersh.accessToken)
+        }
+    }
+    
+    private func refresh() async throws {
+        guard let tokens else { throw APIError.server(status: 401) }
+        let body = RefreshRequest(refreshToken: tokens.refreshToken)
+        do {
+            self.tokens = try await APIClient.post("auth/refresh", body: body)
+        } catch APIError.server(status: 401) {
+            forget()
+            throw APIError.server(status: 401)
+        }
+        saveTokens()
+    }
+    
+    private func forget() {
+        tokens = nil
+        email = nil
+        profile = nil
+        Keychain.delete("tokens")
     }
     
     private func saveTokens() {

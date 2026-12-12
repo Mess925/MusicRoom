@@ -13,13 +13,10 @@ struct ProfileSetupView: View {
     @Environment(Session.self) private var session
 
     @State private var name = ""
-    @State private var gender: AvatarGender = .female
     @State private var avatar: PresetAvatar?
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespaces) }
     private var canContinue: Bool { !trimmedName.isEmpty && avatar != nil }
-
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 4)
 
     var body: some View {
         ZStack {
@@ -54,7 +51,7 @@ struct ProfileSetupView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
 
-                    presetPicker
+                    AvatarPicker(avatar: $avatar)
 
                     Button(action: finish) {
                         Text("Continue")
@@ -82,38 +79,6 @@ struct ProfileSetupView: View {
                 }
         }
         .frame(maxWidth: .infinity)
-    }
-
-    private var presetPicker: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Choose an avatar")
-                .font(.footnote)
-                .foregroundStyle(CustomColors.textSecondary)
-
-            Picker("Avatar style", selection: $gender) {
-                ForEach(AvatarGender.allCases) { gender in
-                    Text(gender.title).tag(gender)
-                }
-            }
-            .pickerStyle(.segmented)
-
-            LazyVGrid(columns: columns, spacing: 12) {
-                ForEach(PresetAvatar.all(for: gender)) { preset in
-                    Button {
-                        withAnimation(.spring(duration: 0.25)) {
-                            avatar = preset
-                        }
-                    } label: {
-                        AvatarView(avatar: preset, size: 64)
-                            .overlay {
-                                Circle().stroke(CustomColors.accentPrimary,
-                                                lineWidth: avatar == preset ? 3 : 0)
-                            }
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
     }
 
     private func finish() {

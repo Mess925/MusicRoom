@@ -11,6 +11,7 @@ import SwiftUI
 struct ProfileView: View {
     @Binding var appState: AppState
     @Environment(Session.self) private var session
+    @State private var editing = false
     
     var body: some View {
         VStack (spacing: 16){
@@ -21,6 +22,11 @@ struct ProfileView: View {
             Text(session.email ?? "")
                 .font(.subheadline)
                 .foregroundStyle(CustomColors.textSecondary)
+            Button("Edit Profile"){
+                editing = true
+            }
+            .fontWeight(.medium)
+            .foregroundStyle(CustomColors.accentPrimary)
             Spacer()
             Button(role: .destructive){
                 Task { await session.signOut()
@@ -37,6 +43,9 @@ struct ProfileView: View {
         .padding(.horizontal, 24)
         .padding(.vertical, 40)
         .task { await session.loadMe() }
+        .sheet(isPresented: $editing) {
+            EditProfileView(profile: session.profile, email: session.email)
+        }
     }
 }
 
